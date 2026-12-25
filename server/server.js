@@ -19,20 +19,30 @@ const { cleanupCancelledBookings } = require('./controllers/bookingController');
 
 const app = express();
 
+app.set('trust proxy', 1);
+
 /* =========================
    CORS CONFIGURATION
 ========================= */
 
-app.use((req, res, next) => {
-  const origin = req.headers.origin;
+const normalizeOrigin = (url) => (url ? url.trim().replace(/\/+$/, '') : '');
 
-  const allowedOrigins = [
-    'https://event-booking-psi-nine.vercel.app',
-    'https://event-booking-git-main-my-project-e2b8.vercel.app',
-    'https://event-booking-pkj75czez-my-project-e2b8.vercel.app',
-    'https://event-booking-m1hjtqimh-my-project-e2b8.vercel.app',
-    'http://localhost:5173'
-  ];
+const envAllowedOrigins = (process.env.CLIENT_URL || '')
+  .split(',')
+  .map(normalizeOrigin)
+  .filter(Boolean);
+
+const allowedOrigins = [
+  'https://event-booking-psi-nine.vercel.app',
+  'https://event-booking-git-main-my-project-e2b8.vercel.app',
+  'https://event-booking-pkj75czez-my-project-e2b8.vercel.app',
+  'https://event-booking-m1hjtqimh-my-project-e2b8.vercel.app',
+  'http://localhost:5173',
+  ...envAllowedOrigins
+];
+
+app.use((req, res, next) => {
+  const origin = normalizeOrigin(req.headers.origin);
 
   if (origin && allowedOrigins.includes(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);

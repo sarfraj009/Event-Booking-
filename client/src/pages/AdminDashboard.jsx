@@ -136,6 +136,17 @@ const AdminDashboard = () => {
         }
     };
 
+    const handleDeleteOrganizer = async (organizer) => {
+        if (window.confirm(`Delete organizer "${organizer.name}" (${organizer.email}) permanently?`)) {
+            try {
+                await api.delete(`/users/organizers/${organizer._id}`);
+                fetchData();
+            } catch (error) {
+                alert(error.response?.data?.message || 'Error deleting organizer');
+            }
+        }
+    };
+
     const handleConfirmBooking = async (id, paymentStatus) => {
         try {
             await api.put(`/bookings/${id}/confirm`, { paymentStatus });
@@ -308,9 +319,14 @@ const AdminDashboard = () => {
                         {organizers.map((organizer) => (
                             <div key={organizer._id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                                 <div><p className="font-semibold text-gray-900">{organizer.name}</p><p className="text-sm text-gray-500">{organizer.email}</p></div>
-                                <button onClick={() => toggleOrganizerApproval(organizer)} className={`rounded-lg px-4 py-2 text-sm font-bold ${organizer.organizerApproved ? 'border border-red-200 text-red-600 hover:bg-red-50' : 'bg-green-600 text-white hover:bg-green-700'}`}>
-                                    {organizer.organizerApproved ? 'Revoke approval' : 'Approve organizer'}
-                                </button>
+                                <div className="flex items-center gap-2 shrink-0">
+                                    <button onClick={() => toggleOrganizerApproval(organizer)} className={`rounded-lg px-4 py-2 text-sm font-bold ${organizer.organizerApproved ? 'border border-red-200 text-red-600 hover:bg-red-50' : 'bg-green-600 text-white hover:bg-green-700'}`}>
+                                        {organizer.organizerApproved ? 'Revoke approval' : 'Approve organizer'}
+                                    </button>
+                                    <button onClick={() => handleDeleteOrganizer(organizer)} className="rounded-lg px-4 py-2 text-sm font-bold border border-red-200 bg-red-50 text-red-600 hover:bg-red-100 transition">
+                                        Delete
+                                    </button>
+                                </div>
                             </div>
                         ))}
                     </div>}

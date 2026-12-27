@@ -25,6 +25,16 @@ exports.setOrganizerApproval = async (req, res) => {
     }
 };
 
+exports.deleteOrganizer = async (req, res) => {
+    try {
+        const user = await User.findOneAndDelete({ _id: req.params.id, role: 'organizer' });
+        if (!user) return res.status(404).json({ message: 'Organizer not found' });
+        res.json({ message: 'Organizer deleted successfully' });
+    } catch (error) {
+        res.status(500).json({ message: 'Unable to delete organizer', error: error.message });
+    }
+};
+
 const publicUser = (user) => ({
     _id: user._id,
     name: user.name,

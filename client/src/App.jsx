@@ -18,7 +18,7 @@ const Profile = lazy(() => import('./pages/Profile'));
 function App() {
     return (
         <Router>
-            <div className="min-h-screen bg-[#f6f7f9] flex flex-col">
+            <div className="min-h-screen flex flex-col">
                 <Toaster
                     position="top-right"
                     toastOptions={{

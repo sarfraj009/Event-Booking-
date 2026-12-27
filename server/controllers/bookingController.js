@@ -46,7 +46,6 @@ exports.bookEvent = async (req, res) => {
             userId: req.user.id,
             eventId,
             status: 'pending',
-            paymentStatus: 'not_paid',
             organizerId: event.createdBy,
             quantity: ticketQuantity,
             amount: event.ticketPrice * ticketQuantity,

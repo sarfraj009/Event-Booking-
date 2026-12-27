@@ -128,6 +128,14 @@ app.get('/', (req, res) => {
   res.status(200).send('Eventora API is running');
 });
 
+app.get('/api/health', (req, res) => {
+  res.status(200).json({
+    status: 'ok',
+    service: 'eventora-api',
+    db: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected'
+  });
+});
+
 /* =========================
    DATABASE CONNECTION
 ========================= */

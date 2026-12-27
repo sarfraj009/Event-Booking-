@@ -3,15 +3,23 @@ const dotenv = require('dotenv');
 
 dotenv.config();
 
-const transporter = nodemailer.createTransport({
-    service: 'gmail',
-    auth: {
-        user: process.env.EMAIL_USER,
-        pass: process.env.EMAIL_PASS
-    }
-});
+const isEmailConfigured = () => Boolean(process.env.EMAIL_USER && process.env.EMAIL_PASS);
+
+const transporter = isEmailConfigured()
+    ? nodemailer.createTransport({
+        service: 'gmail',
+        auth: {
+            user: process.env.EMAIL_USER,
+            pass: process.env.EMAIL_PASS
+        }
+    })
+    : null;
 
 const sendBookingEmail = async (userEmail, userName, eventTitle) => {
+    if (!transporter) {
+        console.warn('EMAIL_USER/EMAIL_PASS not configured; skipping booking email to', userEmail);
+        return { sent: false, reason: 'email_not_configured' };
+    }
     try {
         const mailOptions = {
             from: process.env.EMAIL_USER,
@@ -25,12 +33,18 @@ const sendBookingEmail = async (userEmail, userName, eventTitle) => {
         };
         await transporter.sendMail(mailOptions);
         console.log('Email sent successfully to', userEmail);
+        return { sent: true };
     } catch (error) {
         console.error('Error sending email:', error);
+        return { sent: false, reason: error.message };
     }
 };
 
 const sendOTPEmail = async (userEmail, otp, type) => {
+    if (!transporter) {
+        console.warn(`EMAIL_USER/EMAIL_PASS not configured; skipping OTP email (${type}) to ${userEmail}`);
+        return { sent: false, reason: 'email_not_configured' };
+    }
     try {
         const title = type === 'account_verification' ? 'Verify your Eventora Account' : 'Eventora Booking Verification';
         const msg = type === 'account_verification'
@@ -54,8 +68,10 @@ const sendOTPEmail = async (userEmail, otp, type) => {
         };
         await transporter.sendMail(mailOptions);
         console.log(`OTP sent to ${userEmail} for ${type}`);
+        return { sent: true };
     } catch (error) {
         console.error('Error sending OTP email:', error);
+        return { sent: false, reason: error.message };
     }
 };
 

@@ -4,6 +4,8 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { sendOTPEmail } = require('../utils/email');
 
+const normalizeEmail = (email) => String(email || '').trim().toLowerCase();
+
 const generateOTP = () => Math.floor(100000 + Math.random() * 900000).toString();
 
 const generateToken = (id, role) => {
@@ -13,16 +15,20 @@ const generateToken = (id, role) => {
 exports.register = async (req, res) => {
     try {
         const { name, email, password, role } = req.body;
+        const normalizedEmail = normalizeEmail(email);
+        if (!name || !normalizedEmail || !password) {
+            return res.status(400).json({ message: 'Name, email, and password are required' });
+        }
         const requestedRole = role === 'organizer' ? 'organizer' : 'user';
-        let user = await User.findOne({ email });
+        let user = await User.findOne({ email: normalizedEmail });
         if (user) return res.status(400).json({ message: 'User already exists' });
 
         const salt = await bcrypt.genSalt(10);
         const hashedPassword = await bcrypt.hash(password, salt);
 
         user = await User.create({
-            name,
-            email,
+            name: String(name).trim(),
+            email: normalizedEmail,
             password: hashedPassword,
             role: requestedRole,
             isVerified: false,
@@ -30,8 +36,8 @@ exports.register = async (req, res) => {
         });
 
         const otp = generateOTP();
-        await OTP.create({ email, otp, action: 'account_verification' });
-        await sendOTPEmail(email, otp, 'account_verification');
+        await OTP.create({ email: normalizedEmail, otp, action: 'account_verification' });
+        await sendOTPEmail(normalizedEmail, otp, 'account_verification');
 
         res.status(201).json({
             message: 'OTP sent to email. Please verify.',
@@ -45,7 +51,11 @@ exports.register = async (req, res) => {
 exports.login = async (req, res) => {
     try {
         const { email, password } = req.body;
-        const user = await User.findOne({ email });
+        const normalizedEmail = normalizeEmail(email);
+        if (!normalizedEmail || !password) {
+            return res.status(400).json({ message: 'Invalid credentials' });
+        }
+        const user = await User.findOne({ email: normalizedEmail });
         if (!user) return res.status(400).json({ message: 'Invalid credentials' });
 
         const isMatch = await bcrypt.compare(password, user.password);
@@ -78,14 +88,22 @@ exports.login = async (req, res) => {
 exports.verifyOTP = async (req, res) => {
     try {
         const { email, otp } = req.body;
-        const validOTP = await OTP.findOne({ email, otp, action: 'account_verification' });
+        const normalizedEmail = normalizeEmail(email);
+        if (!normalizedEmail || !otp) {
+            return res.status(400).json({ message: 'Email and OTP are required' });
+        }
+        const validOTP = await OTP.findOne({ email: normalizedEmail, otp: String(otp).trim(), action: 'account_verification' });
 
         if (!validOTP) {
             return res.status(400).json({ message: 'Invalid or expired OTP' });
         }
 
-        const user = await User.findOneAndUpdate({ email }, { isVerified: true }, { new: true });
+        const user = await User.findOneAndUpdate({ email: normalizedEmail }, { isVerified: true }, { new: true });
         await OTP.deleteOne({ _id: validOTP._id }); // Delete OTP after usage
+
+        if (!user) {
+            return res.status(404).json({ message: 'User not found' });
+        }
 
         res.json({
             _id: user.id,

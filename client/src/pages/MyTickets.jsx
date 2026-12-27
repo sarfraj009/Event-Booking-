@@ -1,25 +1,31 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { QRCodeSVG } from 'qrcode.react';
+import toast from 'react-hot-toast';
+import { FaCalendarAlt, FaDownload, FaMapMarkerAlt, FaTicketAlt } from 'react-icons/fa';
 import api from '../utils/axios';
+import { TicketSkeleton } from '../components/Skeletons';
 
 const MyTickets = () => {
     const [bookings, setBookings] = useState([]);
     const [loading, setLoading] = useState(true);
-    const [error, setError] = useState('');
-    const [success, setSuccess] = useState('');
     const [ratingMap, setRatingMap] = useState({});
     const [reviewMap, setReviewMap] = useState({});
+    const [savingId, setSavingId] = useState(null);
 
-    const downloadTicket = async (bookingId, bookingName) => {
+    const downloadTicket = async (bookingId, ticketCode) => {
+        const toastId = toast.loading('Generating QR ticket PDF...');
         try {
             const { data } = await api.get(`/tickets/${bookingId}/download`, { responseType: 'blob' });
             const url = URL.createObjectURL(data);
             const link = document.createElement('a');
             link.href = url;
-            link.download = `${bookingName || 'eventora-ticket'}.pdf`;
+            link.download = `${ticketCode || 'eventora-ticket'}.pdf`;
             link.click();
             URL.revokeObjectURL(url);
+            toast.success('Ticket downloaded!', { id: toastId });
         } catch {
-            setError('Unable to download this ticket.');
+            toast.error('Unable to download this ticket.', { id: toastId });
         }
     };
 
@@ -36,7 +42,7 @@ const MyTickets = () => {
                 setRatingMap(initialRatings);
                 setReviewMap(initialReviews);
             })
-            .catch(() => setError('Unable to load your tickets.'))
+            .catch(() => toast.error('Unable to load your tickets.'))
             .finally(() => setLoading(false));
     }, []);
 
@@ -45,91 +51,210 @@ const MyTickets = () => {
         const review = reviewMap[bookingId] || '';
 
         if (!rating) {
-            setSuccess('');
-            setError('Please select a rating before submitting.');
+            toast.error('Please select a star rating first.');
             return;
         }
 
+        setSavingId(bookingId);
         try {
             const { data } = await api.post(`/bookings/${bookingId}/rating`, { rating, review });
             setBookings((prev) => prev.map((booking) => (
                 booking._id === bookingId ? { ...booking, ...data.booking } : booking
             )));
-            setError('');
-            setSuccess('Review submitted successfully.');
+            toast.success('Review submitted! Thank you.');
         } catch (err) {
-            setSuccess('');
-            setError(err.response?.data?.message || 'Unable to submit rating.');
+            toast.error(err.response?.data?.message || 'Unable to submit rating.');
+        } finally {
+            setSavingId(null);
         }
     };
 
-    if (loading) return <div className="text-center py-20 text-xl font-semibold">Loading tickets...</div>;
+    if (loading) {
+        return (
+            <div className="max-w-6xl mx-auto space-y-5">
+                <div className="h-10 w-52 rounded-xl skeleton mb-8" />
+                <TicketSkeleton />
+                <TicketSkeleton />
+            </div>
+        );
+    }
 
+    const now = new Date();
     const groups = {
-        upcoming: bookings.filter((booking) => booking.status === 'confirmed' && new Date(booking.eventId?.date) >= new Date()),
-        past: bookings.filter((booking) => booking.status === 'completed' || new Date(booking.eventId?.date) < new Date()),
-        cancelled: bookings.filter((booking) => booking.status === 'cancelled')
+        upcoming: bookings.filter((b) => b.status === 'confirmed' && (!b.eventId?.date || new Date(b.eventId.date) >= now)),
+        past: bookings.filter((b) => b.status === 'completed' || (b.status === 'confirmed' && b.eventId?.date && new Date(b.eventId.date) < now)),
+        cancelled: bookings.filter((b) => b.status === 'cancelled'),
+    };
+
+    const renderTicket = (booking) => {
+        const ticketCode = `EVT-${booking.ticketNumber || String(booking._id).slice(-6).toUpperCase()}`;
+        const qrValue = JSON.stringify({
+            ticket: ticketCode,
+            bookingId: String(booking._id),
+            event: booking.eventId?.title || 'Event',
+            qty: booking.quantity || 1,
+            status: booking.status,
+        });
+        const isConfirmed = ['confirmed', 'completed'].includes(booking.status);
+
+        return (
+            <article key={booking._id} className="bg-white rounded-3xl border border-gray-100 shadow-sm hover:shadow-xl transition overflow-hidden">
+                <div className="flex flex-col md:flex-row">
+                    {/* Main pass details */}
+                    <div className="flex-1 p-6 md:p-7 flex flex-col">
+                        <div className="flex items-start justify-between gap-3 mb-4">
+                            <div>
+                                <span className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-amber-600">
+                                    {booking.eventId?.category || 'Official Pass'}
+                                </span>
+                                <h3 className="text-xl font-extrabold text-gray-900 mt-1 leading-snug">
+                                    {booking.eventId?.title || 'Event'}
+                                </h3>
+                            </div>
+                            <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider shrink-0 ${
+                                booking.status === 'confirmed'
+                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                    : booking.status === 'cancelled'
+                                        ? 'bg-red-50 text-red-700 border border-red-200'
+                                        : 'bg-amber-50 text-amber-700 border border-amber-200'
+                            }`}>
+                                {booking.status}
+                            </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm text-gray-600 mb-5">
+                            <div className="flex items-center gap-2">
+                                <FaCalendarAlt className="text-amber-500 shrink-0" />
+                                <span>{booking.eventId?.date ? new Date(booking.eventId.date).toLocaleString() : 'TBA'}</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <FaMapMarkerAlt className="text-amber-500 shrink-0" />
+                                <span className="truncate">{booking.eventId?.location || 'TBA'}</span>
+                            </div>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-3 bg-gray-50 rounded-2xl p-3.5 border border-gray-100 text-xs mb-5">
+                            <div>
+                                <p className="text-gray-400 font-bold uppercase tracking-wider mb-0.5">Pass ID</p>
+                                <p className="font-extrabold text-gray-900">{ticketCode}</p>
+                            </div>
+                            <div>
+                                <p className="text-gray-400 font-bold uppercase tracking-wider mb-0.5">Qty</p>
+                                <p className="font-extrabold text-gray-900">{booking.quantity || 1} Pass{(booking.quantity || 1) > 1 ? 'es' : ''}</p>
+                            </div>
+                            <div>
+                                <p className="text-gray-400 font-bold uppercase tracking-wider mb-0.5">Amount</p>
+                                <p className="font-extrabold text-gray-900">{booking.amount === 0 ? 'FREE' : `₹${booking.amount}`}</p>
+                            </div>
+                        </div>
+
+                        <div className="mt-auto flex flex-wrap items-center gap-3">
+                            <button
+                                onClick={() => downloadTicket(booking._id, ticketCode)}
+                                className="inline-flex items-center gap-2 bg-[#0b0f19] hover:bg-black text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow-sm transition"
+                            >
+                                <FaDownload /> Download PDF Ticket
+                            </button>
+                            {booking.eventId?._id && (
+                                <Link
+                                    to={`/events/${booking.eventId._id}`}
+                                    className="text-xs font-bold text-gray-600 hover:text-gray-900 underline"
+                                >
+                                    View Event
+                                </Link>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Perforated QR stub */}
+                    <div className="relative md:w-52 bg-[#0b0f19] text-white p-6 flex flex-col items-center justify-center border-t-2 md:border-t-0 md:border-l-2 border-dashed border-white/25">
+                        <div className="bg-white p-2.5 rounded-2xl shadow-xl mb-3">
+                            <QRCodeSVG value={qrValue} size={116} level="M" fgColor="#0b0f19" />
+                        </div>
+                        <p className="text-[10px] font-bold tracking-[0.2em] uppercase text-amber-300">{ticketCode}</p>
+                        <p className="text-[11px] text-gray-400 mt-1 text-center">Scan at venue entrance</p>
+                    </div>
+                </div>
+
+                {/* Inline Rating Section */}
+                {isConfirmed && (
+                    <div className="border-t border-gray-100 bg-gray-50/70 px-6 py-4">
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                            <div className="flex items-center gap-2 shrink-0">
+                                <span className="text-xs font-bold uppercase tracking-wider text-gray-500">Rate:</span>
+                                <div className="flex gap-0.5">
+                                    {[1, 2, 3, 4, 5].map((star) => (
+                                        <button
+                                            key={star}
+                                            type="button"
+                                            onClick={() => setRatingMap((prev) => ({ ...prev, [booking._id]: star }))}
+                                            className={`text-xl leading-none transition ${Number(ratingMap[booking._id] || 0) >= star ? 'text-amber-400' : 'text-gray-300 hover:text-amber-300'}`}
+                                        >
+                                            ★
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                            <input
+                                type="text"
+                                maxLength="250"
+                                value={reviewMap[booking._id] || ''}
+                                onChange={(e) => setReviewMap((prev) => ({ ...prev, [booking._id]: e.target.value }))}
+                                placeholder="Write a short review..."
+                                className="flex-1 bg-white border border-gray-200 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900"
+                            />
+                            <button
+                                onClick={() => submitRating(booking._id)}
+                                disabled={savingId === booking._id}
+                                className="bg-gray-900 hover:bg-black text-white px-4 py-2 text-xs font-bold rounded-xl transition shrink-0 disabled:opacity-60"
+                            >
+                                {savingId === booking._id ? 'Saving...' : (booking.rating ? 'Update' : 'Submit')}
+                            </button>
+                        </div>
+                    </div>
+                )}
+            </article>
+        );
     };
 
     return (
-        <div className="max-w-6xl mx-auto">
-            <h1 className="text-3xl font-extrabold text-gray-900 mb-8">My Tickets</h1>
-            {error && <div className="mb-5 rounded-lg border border-red-200 bg-red-50 p-4 text-red-700">{error}</div>}
-            {success && <div className="mb-5 rounded-lg border border-green-200 bg-green-50 p-4 text-green-700">{success}</div>}
-            {bookings.length === 0 ? <p className="text-center py-20 text-gray-500">No tickets available.</p> :
+        <div className="max-w-5xl mx-auto">
+            <div className="mb-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                <div>
+                    <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-amber-600 mb-1">Digital Passes</p>
+                    <h1 className="text-3xl sm:text-4xl font-extrabold text-gray-900 tracking-tight">My Tickets</h1>
+                </div>
+                <Link to="/" className="text-sm font-bold text-gray-600 hover:text-gray-900 underline">
+                    Browse more events
+                </Link>
+            </div>
+
+            {bookings.length === 0 ? (
+                <div className="bg-white rounded-3xl border border-gray-100 p-16 text-center shadow-sm">
+                    <div className="w-16 h-16 rounded-2xl bg-[#0b0f19] text-amber-400 flex items-center justify-center text-2xl mx-auto mb-5">
+                        <FaTicketAlt />
+                    </div>
+                    <h2 className="text-xl font-extrabold text-gray-900 mb-2">No tickets yet</h2>
+                    <p className="text-gray-500 mb-6">Book an event to unlock your QR boarding-pass e-ticket.</p>
+                    <Link to="/" className="inline-block bg-gray-900 hover:bg-black text-white font-bold px-7 py-3 rounded-xl transition">
+                        Explore Events
+                    </Link>
+                </div>
+            ) : (
                 Object.entries(groups).map(([key, items]) => (
-                    <section key={key} className="mb-10">
-                        <h2 className="text-xl font-bold capitalize mb-4">{key} Tickets</h2>
-                        {items.length === 0 ? <p className="text-gray-500">No tickets in this section.</p> :
-                            <div className="grid gap-5 md:grid-cols-2">
-                                {items.map((booking) => (
-                                    <article key={booking._id} className="bg-white rounded-xl border border-gray-100 shadow-sm p-5 flex gap-5">
-                                        {booking.eventId?.image && <img src={booking.eventId.image} alt="" className="w-24 h-24 rounded-lg object-cover" />}
-                                        <div className="min-w-0 flex-1">
-                                            <h3 className="font-bold text-gray-900 truncate">{booking.eventId?.title || 'Event'}</h3>
-                                            <p className="text-sm text-gray-500 mt-1">{booking.eventId && new Date(booking.eventId.date).toLocaleString()}</p>
-                                            <p className="text-sm text-gray-500">Quantity: {booking.quantity || 1}</p>
-                                            <div className="flex gap-3 mt-3 items-center">
-                                                <button onClick={() => downloadTicket(booking._id, booking._id)} className="self-end text-sm font-semibold text-gray-900 underline">Download PDF</button>
-                                            </div>
-                                            <div className="mt-4 border-t pt-3">
-                                                {['confirmed', 'completed'].includes(booking.status) && (
-                                                    <>
-                                                <p className="text-xs font-bold uppercase text-gray-500 mb-2">Rate this event</p>
-                                                <div className="flex gap-2 mb-2">
-                                                    {[1, 2, 3, 4, 5].map((star) => (
-                                                        <button
-                                                            key={star}
-                                                            type="button"
-                                                            onClick={() => setRatingMap((prev) => ({ ...prev, [booking._id]: star }))}
-                                                            className={`text-lg ${Number(ratingMap[booking._id] || 0) >= star ? 'text-yellow-500' : 'text-gray-300'}`}
-                                                        >
-                                                            ★
-                                                        </button>
-                                                    ))}
-                                                </div>
-                                                <textarea
-                                                    rows="2"
-                                                    value={reviewMap[booking._id] || ''}
-                                                    onChange={(e) => setReviewMap((prev) => ({ ...prev, [booking._id]: e.target.value }))}
-                                                    placeholder="Write a short review..."
-                                                    className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-700"
-                                                />
-                                                <button
-                                                    onClick={() => submitRating(booking._id)}
-                                                    className="mt-2 bg-gray-900 text-white px-3 py-2 text-xs font-bold rounded-lg hover:bg-black transition"
-                                                >
-                                                    Submit Rating
-                                                </button>
-                                                    </>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </article>
-                                ))}
-                            </div>}
-                    </section>
-                ))}
+                    items.length > 0 && (
+                        <section key={key} className="mb-10">
+                            <h2 className="text-lg font-extrabold capitalize mb-4 text-gray-800 flex items-center gap-2">
+                                {key} Tickets
+                                <span className="text-xs font-bold bg-gray-200 text-gray-700 px-2.5 py-0.5 rounded-full">{items.length}</span>
+                            </h2>
+                            <div className="space-y-5">
+                                {items.map(renderTicket)}
+                            </div>
+                        </section>
+                    )
+                ))
+            )}
         </div>
     );
 };

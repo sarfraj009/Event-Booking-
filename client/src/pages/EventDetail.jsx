@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useContext } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import api from '../utils/axios';
 import { AuthContext } from '../context/AuthContext';
-import { FaCalendarAlt, FaMapMarkerAlt, FaChair, FaMoneyBillWave, FaHeart } from 'react-icons/fa';
+import { FaCalendarAlt, FaMapMarkerAlt, FaChair, FaMoneyBillWave, FaHeart, FaShareAlt, FaCalendarPlus, FaQrcode } from 'react-icons/fa';
 
 const EventDetail = () => {
     const { id } = useParams();
@@ -71,9 +72,36 @@ const EventDetail = () => {
         try {
             const { data } = await api.post(`/users/wishlist/${id}`);
             setWishlist(data.isSaved);
+            toast.success(data.isSaved ? 'Saved to wishlist' : 'Removed from wishlist');
         } catch (error) {
-            console.error('Error toggling wishlist', error);
+            toast.error('Unable to update wishlist');
         }
+    };
+
+    const handleShare = async () => {
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(window.location.href);
+                toast.success('Event link copied!');
+            }
+        } catch {
+            toast.error('Unable to copy link');
+        }
+    };
+
+    const getGoogleCalendarUrl = () => {
+        if (!event?.date) return '#';
+        const start = new Date(event.date);
+        const end = new Date(start.getTime() + 2 * 60 * 60 * 1000);
+        const fmt = (d) => d.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
+        const params = new URLSearchParams({
+            action: 'TEMPLATE',
+            text: event.title || 'Eventora Event',
+            dates: `${fmt(start)}/${fmt(end)}`,
+            details: event.description || '',
+            location: event.location || '',
+        });
+        return `https://calendar.google.com/calendar/render?${params.toString()}`;
     };
 
     const handleBooking = async () => {
@@ -88,6 +116,7 @@ const EventDetail = () => {
         try {
             const { data } = await api.post('/bookings', { eventId: event._id, quantity });
             setSuccessMsg(data?.message || 'Booking confirmed!');
+            toast.success('Booking confirmed! Your QR pass is ready.');
             if (data?.booking) {
                 setMyBooking(data.booking);
             }
@@ -95,7 +124,9 @@ const EventDetail = () => {
                 setEvent((prev) => ({ ...prev, availableSeats: data.availableSeats }));
             }
         } catch (err) {
-            setError(err.response?.data?.message || 'Booking failed');
+            const msg = err.response?.data?.message || 'Booking failed';
+            setError(msg);
+            toast.error(msg);
         } finally {
             setBookingLoading(false);
         }
@@ -119,6 +150,7 @@ const EventDetail = () => {
             });
             setMyBooking((prev) => ({ ...prev, ...data.booking }));
             setReviewSuccess('Thank you! Your review has been saved.');
+            toast.success('Review published!');
             await fetchEvent();
         } catch (err) {
             setReviewError(err.response?.data?.message || 'Unable to submit review.');
@@ -284,16 +316,41 @@ const EventDetail = () => {
                             onClick={handleBooking}
                             disabled={isSoldOut || bookingLoading || isAlreadyConfirmed}
                             className={`w-full py-4 px-6 rounded-xl font-bold text-lg transition shadow-lg ${isAlreadyConfirmed
-                                ? 'bg-green-600 text-white cursor-default'
+                                ? 'bg-emerald-600 text-white cursor-default'
                                 : isSoldOut
                                     ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
-                                    : 'bg-gray-900 hover:bg-black text-white hover:shadow-xl hover:-translate-y-1'
+                                    : 'bg-[#0b0f19] hover:bg-black text-white hover:shadow-xl hover:-translate-y-0.5'
                                 }`}
                         >
-                            {bookingLoading ? 'Processing...' : (isAlreadyConfirmed ? 'Booking Confirmed' : (isSoldOut ? 'Sold Out' : 'Confirm Registration'))}
+                            {bookingLoading ? 'Processing...' : (isAlreadyConfirmed ? '✓ Booking Confirmed' : (isSoldOut ? 'Sold Out' : 'Confirm Registration'))}
                         </button>
-                        {error && <p className="text-red-500 mt-4 text-center font-medium bg-red-50 p-2 rounded">{error}</p>}
-                        {successMsg && <p className="text-green-600 mt-4 text-center font-medium bg-green-50 p-2 rounded">{successMsg}</p>}
+                        {isAlreadyConfirmed && (
+                            <Link
+                                to="/my-tickets"
+                                className="mt-3 w-full inline-flex items-center justify-center gap-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold py-2.5 px-4 rounded-xl text-sm transition"
+                            >
+                                <FaQrcode /> View QR Boarding Pass
+                            </Link>
+                        )}
+                        <div className="mt-3 grid grid-cols-2 gap-2">
+                            <button
+                                type="button"
+                                onClick={handleShare}
+                                className="inline-flex items-center justify-center gap-1.5 bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 rounded-xl py-2 px-3 text-xs font-bold transition"
+                            >
+                                <FaShareAlt /> Share
+                            </button>
+                            <a
+                                href={getGoogleCalendarUrl()}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center justify-center gap-1.5 bg-white hover:bg-gray-100 text-gray-700 border border-gray-200 rounded-xl py-2 px-3 text-xs font-bold transition"
+                            >
+                                <FaCalendarPlus /> Calendar
+                            </a>
+                        </div>
+                        {error && <p className="text-red-500 mt-4 text-center font-medium bg-red-50 p-2 rounded-xl text-sm">{error}</p>}
+                        {successMsg && <p className="text-emerald-700 mt-4 text-center font-medium bg-emerald-50 p-2 rounded-xl text-sm">{successMsg}</p>}
                     </div>
                 </div>
 

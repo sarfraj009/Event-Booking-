@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useContext, useMemo } from 'react';
 import { AuthContext } from '../context/AuthContext';
 import api from '../utils/axios';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
     ResponsiveContainer,
@@ -15,7 +15,7 @@ import {
     Cell,
     CartesianGrid,
 } from 'recharts';
-import { FaPlus, FaTimes, FaRupeeSign, FaTicketAlt, FaUsers, FaCalendarCheck } from 'react-icons/fa';
+import { FaPlus, FaTimes, FaRupeeSign, FaTicketAlt, FaUsers, FaCalendarCheck, FaFileCsv, FaQrcode, FaCheckCircle } from 'react-icons/fa';
 import ConfirmModal from '../components/ConfirmModal';
 import { DashboardSkeleton } from '../components/Skeletons';
 
@@ -232,6 +232,26 @@ const AdminDashboard = () => {
         });
     };
 
+    const handleExportCSV = async (eventId = '', eventTitle = '') => {
+        const toastId = toast.loading('Preparing attendance CSV...');
+        try {
+            const url = eventId ? `/bookings/export/csv?eventId=${eventId}` : '/bookings/export/csv';
+            const { data } = await api.get(url, { responseType: 'blob' });
+            const blobUrl = URL.createObjectURL(data);
+            const link = document.createElement('a');
+            link.href = blobUrl;
+            const slug = eventTitle
+                ? eventTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)
+                : 'all-events';
+            link.download = `eventora-attendance-${slug}.csv`;
+            link.click();
+            URL.revokeObjectURL(blobUrl);
+            toast.success('Attendance CSV downloaded!', { id: toastId });
+        } catch (error) {
+            toast.error('Unable to export CSV', { id: toastId });
+        }
+    };
+
     if (loading) return <DashboardSkeleton />;
 
     return (
@@ -254,12 +274,27 @@ const AdminDashboard = () => {
                     <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight mb-1">Admin Dashboard</h1>
                     <p className="text-gray-400 text-sm">Real-time revenue analytics, event publishing, and booking management.</p>
                 </div>
-                <button
-                    onClick={() => setShowEventForm(!showEventForm)}
-                    className="relative z-10 w-full md:w-auto inline-flex items-center justify-center gap-2 bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 text-[#0b0f19] font-extrabold py-3 px-6 rounded-xl hover:brightness-105 transition shadow-lg shadow-amber-500/20"
-                >
-                    {showEventForm ? <><FaTimes /> Cancel Creation</> : <><FaPlus /> Create New Event</>}
-                </button>
+                <div className="relative z-10 flex flex-wrap justify-center md:justify-end gap-2.5 w-full md:w-auto">
+                    <Link
+                        to="/check-in"
+                        className="inline-flex items-center justify-center gap-2 bg-white/10 hover:bg-white/20 text-white border border-white/15 font-bold py-3 px-4 rounded-xl text-sm transition"
+                    >
+                        <FaQrcode className="text-amber-300" /> Gate Check-In
+                    </Link>
+                    <button
+                        type="button"
+                        onClick={() => handleExportCSV()}
+                        className="inline-flex items-center justify-center gap-2 bg-white/10 hover:bg-white/20 text-white border border-white/15 font-bold py-3 px-4 rounded-xl text-sm transition"
+                    >
+                        <FaFileCsv className="text-emerald-400" /> Export CSV
+                    </button>
+                    <button
+                        onClick={() => setShowEventForm(!showEventForm)}
+                        className="inline-flex items-center justify-center gap-2 bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 text-[#0b0f19] font-extrabold py-3 px-5 rounded-xl text-sm hover:brightness-105 transition shadow-lg shadow-amber-500/20"
+                    >
+                        {showEventForm ? <><FaTimes /> Cancel</> : <><FaPlus /> New Event</>}
+                    </button>
+                </div>
             </div>
 
             {/* KPI Stats */}
@@ -458,12 +493,21 @@ const AdminDashboard = () => {
                                                 {event.category} · {event.availableSeats}/{event.totalSeats} seats · {event.ticketPrice === 0 ? 'Free' : `₹${event.ticketPrice}`}
                                             </p>
                                         </div>
-                                        <button
-                                            onClick={() => handleDeleteEvent(event)}
-                                            className="rounded-xl px-3.5 py-2 text-xs font-bold border border-red-200 bg-red-50 text-red-600 hover:bg-red-600 hover:text-white transition shrink-0"
-                                        >
-                                            Delete
-                                        </button>
+                                        <div className="flex items-center gap-2 shrink-0">
+                                            <button
+                                                type="button"
+                                                onClick={() => handleExportCSV(event._id, event.title)}
+                                                className="inline-flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-bold border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-white transition"
+                                            >
+                                                <FaFileCsv /> CSV
+                                            </button>
+                                            <button
+                                                onClick={() => handleDeleteEvent(event)}
+                                                className="rounded-xl px-3.5 py-2 text-xs font-bold border border-red-200 bg-red-50 text-red-600 hover:bg-red-600 hover:text-white transition"
+                                            >
+                                                Delete
+                                            </button>
+                                        </div>
                                     </li>
                                 ))
                             )}
@@ -514,6 +558,11 @@ const AdminDashboard = () => {
                                                             : 'bg-gray-200 text-gray-700'
                                                     }`}>
                                                         {booking.paymentStatus.replace('_', ' ')}
+                                                    </span>
+                                                )}
+                                                {booking.checkedIn && (
+                                                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[10px] font-black rounded-full uppercase tracking-wider bg-amber-100 text-amber-800">
+                                                        <FaCheckCircle /> Checked In
                                                     </span>
                                                 )}
                                             </div>

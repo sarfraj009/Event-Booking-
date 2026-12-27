@@ -9,6 +9,7 @@ const Login = lazy(() => import('./pages/Login'));
 const Register = lazy(() => import('./pages/Register'));
 const UserDashboard = lazy(() => import('./pages/UserDashboard'));
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
+const CheckIn = lazy(() => import('./pages/CheckIn'));
 const PaymentSuccess = lazy(() => import('./pages/PaymentSuccess'));
 const PaymentFailed = lazy(() => import('./pages/PaymentFailed'));
 const MyTickets = lazy(() => import('./pages/MyTickets'));
@@ -63,6 +64,7 @@ function App() {
                             <Route path="/my-tickets" element={<MyTickets />} />
                             <Route path="/profile" element={<Profile />} />
                             <Route path="/admin" element={<AdminDashboard />} />
+                            <Route path="/check-in" element={<CheckIn />} />
                             <Route path="/payment-success" element={<PaymentSuccess />} />
                             <Route path="/payment-failed" element={<PaymentFailed />} />
                             <Route

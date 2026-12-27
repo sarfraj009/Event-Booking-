@@ -105,3 +105,115 @@ exports.downloadTicket = async (req, res) => {
         }
     }
 };
+
+exports.downloadCertificate = async (req, res) => {
+    try {
+        const booking = await Booking.findOne({ _id: req.params.id, userId: req.user.id })
+            .populate('eventId')
+            .populate('userId', 'name email');
+
+        if (!booking || !booking.eventId) {
+            return res.status(404).json({ message: 'Booking not found' });
+        }
+        if (!['confirmed', 'completed'].includes(booking.status)) {
+            return res.status(400).json({ message: 'Certificates are available only for confirmed or completed bookings.' });
+        }
+
+        const ticketCode = `EVT-${booking.ticketNumber || String(booking._id).slice(-6).toUpperCase()}`;
+        const certId = `CERT-${ticketCode}`;
+        const qrPayload = JSON.stringify({
+            certificateId: certId,
+            attendee: booking.userId?.name || 'Guest',
+            event: booking.eventId.title,
+            date: booking.eventId.date,
+            verified: true
+        });
+
+        const qrBuffer = await QRCode.toBuffer(qrPayload, {
+            type: 'png',
+            width: 180,
+            margin: 1,
+            color: { dark: '#0b0f19', light: '#ffffff' }
+        });
+
+        const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 0 });
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `attachment; filename=${certId}.pdf`);
+        doc.pipe(res);
+
+        const W = doc.page.width;   // 841.89
+        const H = doc.page.height;  // 595.28
+
+        // Cream background + deep obsidian border + double gold frame
+        doc.rect(0, 0, W, H).fill('#fbfaf7');
+        doc.rect(18, 18, W - 36, H - 36).lineWidth(12).strokeColor('#0b0f19').stroke();
+        doc.rect(34, 34, W - 68, H - 68).lineWidth(2).strokeColor('#d4af37').stroke();
+        doc.rect(42, 42, W - 84, H - 84).lineWidth(0.75).strokeColor('#d4af37').stroke();
+
+        // Corner accents
+        const cornerSize = 18;
+        [[42, 42], [W - 42 - cornerSize, 42], [42, H - 42 - cornerSize], [W - 42 - cornerSize, H - 42 - cornerSize]].forEach(([cx, cy]) => {
+            doc.rect(cx, cy, cornerSize, cornerSize).fill('#0b0f19');
+        });
+
+        // Header crest
+        doc.fillColor('#b8921c').fontSize(11).text('EVENTORA  ·  OFFICIAL RECOGNITION', 0, 78, { width: W, align: 'center', characterSpacing: 3 });
+        doc.fillColor('#0b0f19').fontSize(42).text('Certificate of Participation', 0, 108, { width: W, align: 'center' });
+
+        // Gold divider line
+        doc.moveTo(W / 2 - 120, 168).lineTo(W / 2 + 120, 168).lineWidth(2).strokeColor('#d4af37').stroke();
+
+        doc.fillColor('#6b7280').fontSize(14).text('This certificate is proudly presented to', 0, 198, { width: W, align: 'center' });
+
+        // Attendee name
+        const attendeeName = booking.userId?.name || 'Participant';
+        doc.fillColor('#0b0f19').fontSize(38).text(attendeeName, 70, 232, { width: W - 140, align: 'center' });
+        doc.moveTo(W / 2 - 190, 282).lineTo(W / 2 + 190, 282).lineWidth(1).strokeColor('#d1d5db').stroke();
+
+        // Description
+        doc.fillColor('#4b5563').fontSize(14).text('for participating in', 0, 304, { width: W, align: 'center' });
+        doc.fillColor('#0b0f19').fontSize(24).text(booking.eventId.title, 70, 330, { width: W - 140, align: 'center' });
+
+        const eventDateStr = new Date(booking.eventId.date).toLocaleDateString(undefined, {
+            weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
+        });
+        doc.fillColor('#6b7280').fontSize(12).text(
+            `${eventDateStr}   •   ${booking.eventId.location || 'Venue'}   •   ${String(booking.eventId.category || 'Event').toUpperCase()}`,
+            70,
+            372,
+            { width: W - 140, align: 'center' }
+        );
+
+        // Footer verification strip
+        const footerY = 432;
+
+        // Left: Signature
+        doc.moveTo(95, footerY + 46).lineTo(275, footerY + 46).lineWidth(1).strokeColor('#0b0f19').stroke();
+        doc.fillColor('#0b0f19').fontSize(12).text('Eventora Organizing Team', 95, footerY + 54, { width: 180, align: 'center' });
+        doc.fillColor('#9ca3af').fontSize(9).text('Authorized Signatory', 95, footerY + 70, { width: 180, align: 'center' });
+
+        // Center: Certificate metadata
+        doc.fillColor('#b8921c').fontSize(9).text('CERTIFICATE ID', W / 2 - 100, footerY + 26, { width: 200, align: 'center', characterSpacing: 1.5 });
+        doc.fillColor('#0b0f19').fontSize(13).text(certId, W / 2 - 100, footerY + 42, { width: 200, align: 'center' });
+        doc.fillColor('#6b7280').fontSize(9).text(
+            booking.checkedIn ? 'Attendance Verified at Venue' : 'Confirmed Registration',
+            W / 2 - 100,
+            footerY + 62,
+            { width: 200, align: 'center' }
+        );
+
+        // Right: QR Verification
+        const qrSize = 72;
+        const qrX = W - 95 - qrSize - 18;
+        doc.roundedRect(qrX - 6, footerY - 2, qrSize + 12, qrSize + 12, 8).lineWidth(1).strokeColor('#d4af37').stroke();
+        doc.image(qrBuffer, qrX, footerY + 4, { width: qrSize, height: qrSize });
+        doc.fillColor('#9ca3af').fontSize(8).text('Scan to verify', qrX - 10, footerY + qrSize + 12, { width: qrSize + 20, align: 'center' });
+
+        doc.end();
+    } catch (error) {
+        console.error('Error generating certificate PDF:', error);
+        if (!res.headersSent) {
+            res.status(500).json({ message: 'Unable to generate certificate PDF' });
+        }
+    }
+};

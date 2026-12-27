@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import toast from 'react-hot-toast';
-import { FaCalendarAlt, FaDownload, FaMapMarkerAlt, FaTicketAlt } from 'react-icons/fa';
+import { FaCalendarAlt, FaDownload, FaMapMarkerAlt, FaTicketAlt, FaAward, FaCheckCircle } from 'react-icons/fa';
 import api from '../utils/axios';
 import { TicketSkeleton } from '../components/Skeletons';
 
@@ -26,6 +26,22 @@ const MyTickets = () => {
             toast.success('Ticket downloaded!', { id: toastId });
         } catch {
             toast.error('Unable to download this ticket.', { id: toastId });
+        }
+    };
+
+    const downloadCertificate = async (bookingId, ticketCode) => {
+        const toastId = toast.loading('Generating participation certificate...');
+        try {
+            const { data } = await api.get(`/tickets/${bookingId}/certificate`, { responseType: 'blob' });
+            const url = URL.createObjectURL(data);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `CERT-${ticketCode || 'eventora'}.pdf`;
+            link.click();
+            URL.revokeObjectURL(url);
+            toast.success('Certificate downloaded!', { id: toastId });
+        } catch (err) {
+            toast.error(err.response?.data?.message || 'Unable to download certificate.', { id: toastId });
         }
     };
 
@@ -111,15 +127,22 @@ const MyTickets = () => {
                                     {booking.eventId?.title || 'Event'}
                                 </h3>
                             </div>
-                            <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider shrink-0 ${
-                                booking.status === 'confirmed'
-                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                    : booking.status === 'cancelled'
-                                        ? 'bg-red-50 text-red-700 border border-red-200'
-                                        : 'bg-amber-50 text-amber-700 border border-amber-200'
-                            }`}>
-                                {booking.status}
-                            </span>
+                            <div className="flex flex-col items-end gap-1.5 shrink-0">
+                                <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                                    booking.status === 'confirmed'
+                                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                        : booking.status === 'cancelled'
+                                            ? 'bg-red-50 text-red-700 border border-red-200'
+                                            : 'bg-amber-50 text-amber-700 border border-amber-200'
+                                }`}>
+                                    {booking.status}
+                                </span>
+                                {booking.checkedIn && (
+                                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                        <FaCheckCircle /> Checked In
+                                    </span>
+                                )}
+                            </div>
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm text-gray-600 mb-5">
@@ -153,8 +176,16 @@ const MyTickets = () => {
                                 onClick={() => downloadTicket(booking._id, ticketCode)}
                                 className="inline-flex items-center gap-2 bg-[#0b0f19] hover:bg-black text-white px-4 py-2.5 rounded-xl text-xs font-bold shadow-sm transition"
                             >
-                                <FaDownload /> Download PDF Ticket
+                                <FaDownload /> Ticket PDF
                             </button>
+                            {isConfirmed && (
+                                <button
+                                    onClick={() => downloadCertificate(booking._id, ticketCode)}
+                                    className="inline-flex items-center gap-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 px-4 py-2.5 rounded-xl text-xs font-bold transition"
+                                >
+                                    <FaAward /> Certificate PDF
+                                </button>
+                            )}
                             {booking.eventId?._id && (
                                 <Link
                                     to={`/events/${booking.eventId._id}`}

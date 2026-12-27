@@ -13,6 +13,9 @@ const bookingSchema = new mongoose.Schema({
     orderId: String,
     rating: { type: Number, min: 1, max: 5, default: null },
     review: { type: String, default: '' },
+    checkedIn: { type: Boolean, default: false },
+    checkedInAt: { type: Date, default: null },
+    checkedInBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     cancellationDate: Date,
     bookedAt: { type: Date, default: Date.now }
 }, { timestamps: true });

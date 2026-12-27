@@ -226,3 +226,247 @@ exports.rateBooking = async (req, res) => {
         res.status(500).json({ message: 'Server Error', error: error.message });
     }
 };
+
+const mongoose = require('mongoose');
+
+const parseTicketCodeInput = (rawInput) => {
+    const trimmed = String(rawInput || '').trim();
+    if (!trimmed) return { bookingId: null, ticketNumber: null };
+
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+        try {
+            const parsed = JSON.parse(trimmed);
+            if (parsed.bookingId && mongoose.Types.ObjectId.isValid(parsed.bookingId)) {
+                return { bookingId: parsed.bookingId, ticketNumber: null };
+            }
+            if (parsed.ticket) {
+                return parseTicketCodeInput(String(parsed.ticket));
+            }
+        } catch {
+            // Fall through to plain code parsing
+        }
+    }
+
+    if (mongoose.Types.ObjectId.isValid(trimmed) && /^[0-9a-fA-F]{24}$/.test(trimmed)) {
+        return { bookingId: trimmed, ticketNumber: null };
+    }
+
+    const evtMatch = trimmed.match(/^EVT-([0-9a-zA-Z]+)$/i);
+    if (evtMatch) {
+        const suffix = evtMatch[1];
+        if (/^\d+$/.test(suffix)) {
+            return { bookingId: null, ticketNumber: Number(suffix), idSuffix: suffix.toLowerCase() };
+        }
+        return { bookingId: null, ticketNumber: null, idSuffix: suffix.toLowerCase() };
+    }
+
+    if (/^\d{4,10}$/.test(trimmed)) {
+        return { bookingId: null, ticketNumber: Number(trimmed), idSuffix: null };
+    }
+
+    return { bookingId: null, ticketNumber: null, idSuffix: trimmed.length >= 6 ? trimmed.toLowerCase() : null };
+};
+
+const escapeCsvField = (value) => {
+    let str = value === null || value === undefined ? '' : String(value);
+    if (/^[=+\-@\t\r]/.test(str)) {
+        str = `'${str}`;
+    }
+    return `"${str.replace(/"/g, '""')}"`;
+};
+
+exports.checkInBooking = async (req, res) => {
+    try {
+        const { code } = req.body;
+        const parsed = parseTicketCodeInput(code);
+
+        if (!parsed.bookingId && !parsed.ticketNumber && !parsed.idSuffix) {
+            return res.status(400).json({ valid: false, status: 'invalid', message: 'Please enter a valid Pass ID (e.g. EVT-123456) or Booking ID.' });
+        }
+
+        let booking = null;
+        if (parsed.bookingId) {
+            booking = await Booking.findById(parsed.bookingId).populate('userId', 'name email').populate('eventId', 'title category date location createdBy');
+        } else if (parsed.ticketNumber) {
+            booking = await Booking.findOne({ ticketNumber: parsed.ticketNumber }).populate('userId', 'name email').populate('eventId', 'title category date location createdBy');
+        }
+
+        if (!booking && parsed.idSuffix) {
+            const candidates = await Booking.find({})
+                .populate('userId', 'name email')
+                .populate('eventId', 'title category date location createdBy');
+            booking = candidates.find((b) => String(b._id).toLowerCase().endsWith(parsed.idSuffix)) || null;
+        }
+
+        if (!booking) {
+            return res.status(404).json({ valid: false, status: 'invalid', message: 'Ticket not found. Please check the Pass ID and try again.' });
+        }
+
+        if (req.user.role === 'organizer' && booking.eventId?.createdBy?.toString() !== req.user.id) {
+            return res.status(403).json({ valid: false, status: 'forbidden', message: 'You can only check in attendees for your own events.' });
+        }
+
+        const ticketCode = `EVT-${booking.ticketNumber || String(booking._id).slice(-6).toUpperCase()}`;
+
+        if (booking.status === 'cancelled') {
+            return res.status(400).json({
+                valid: false,
+                status: 'cancelled',
+                message: 'This ticket has been cancelled and cannot be used for entry.',
+                ticketCode,
+                booking
+            });
+        }
+
+        if (booking.status === 'pending') {
+            return res.status(400).json({
+                valid: false,
+                status: 'pending',
+                message: 'This booking is still pending confirmation.',
+                ticketCode,
+                booking
+            });
+        }
+
+        if (booking.checkedIn) {
+            return res.status(409).json({
+                valid: false,
+                status: 'duplicate',
+                message: `Duplicate scan! Already checked in at ${new Date(booking.checkedInAt).toLocaleString()}.`,
+                ticketCode,
+                checkedInAt: booking.checkedInAt,
+                booking
+            });
+        }
+
+        const updated = await Booking.findOneAndUpdate(
+            { _id: booking._id, checkedIn: { $ne: true } },
+            { checkedIn: true, checkedInAt: new Date(), checkedInBy: req.user._id },
+            { new: true }
+        )
+            .populate('userId', 'name email')
+            .populate('eventId', 'title category date location');
+
+        if (!updated) {
+            return res.status(409).json({
+                valid: false,
+                status: 'duplicate',
+                message: 'Already checked in by another scanner!',
+                ticketCode,
+                booking
+            });
+        }
+
+        res.json({
+            valid: true,
+            status: 'checked_in',
+            message: 'Check-In Approved! Entry granted.',
+            ticketCode,
+            booking: updated
+        });
+    } catch (error) {
+        res.status(500).json({ valid: false, status: 'error', message: 'Server Error', error: error.message });
+    }
+};
+
+exports.getCheckInStats = async (req, res) => {
+    try {
+        const filter = { status: { $in: ['confirmed', 'completed'] } };
+        if (req.user.role === 'organizer') {
+            filter.organizerId = req.user._id;
+        }
+        if (req.query.eventId && mongoose.Types.ObjectId.isValid(req.query.eventId)) {
+            filter.eventId = req.query.eventId;
+        }
+
+        const [totalConfirmed, checkedInCount, recentCheckIns] = await Promise.all([
+            Booking.countDocuments(filter),
+            Booking.countDocuments({ ...filter, checkedIn: true }),
+            Booking.find({ ...filter, checkedIn: true })
+                .populate('userId', 'name email')
+                .populate('eventId', 'title category')
+                .sort({ checkedInAt: -1 })
+                .limit(12)
+        ]);
+
+        res.json({
+            totalConfirmed,
+            checkedInCount,
+            pendingCheckInCount: Math.max(0, totalConfirmed - checkedInCount),
+            recentCheckIns
+        });
+    } catch (error) {
+        res.status(500).json({ message: 'Unable to load check-in stats', error: error.message });
+    }
+};
+
+exports.exportBookingsCSV = async (req, res) => {
+    try {
+        const filter = {};
+        let fileLabel = 'all-events';
+
+        if (req.user.role === 'organizer') {
+            filter.organizerId = req.user._id;
+        }
+
+        if (req.query.eventId) {
+            if (!mongoose.Types.ObjectId.isValid(req.query.eventId)) {
+                return res.status(400).json({ message: 'Invalid eventId' });
+            }
+            const event = await Event.findById(req.query.eventId).select('title createdBy');
+            if (!event) return res.status(404).json({ message: 'Event not found' });
+            if (req.user.role === 'organizer' && event.createdBy?.toString() !== req.user.id) {
+                return res.status(403).json({ message: 'Not authorized to export this event' });
+            }
+            filter.eventId = event._id;
+            fileLabel = event.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'event';
+        }
+
+        const bookings = await Booking.find(filter)
+            .populate('userId', 'name email')
+            .populate('eventId', 'title category date location')
+            .sort({ createdAt: -1 });
+
+        const header = [
+            'Ticket Code',
+            'Attendee Name',
+            'Email',
+            'Event Title',
+            'Category',
+            'Event Date',
+            'Quantity',
+            'Amount (INR)',
+            'Booking Status',
+            'Payment Status',
+            'Checked In',
+            'Check-In Time',
+            'Booked At'
+        ];
+
+        const rows = bookings.map((b) => {
+            const ticketCode = `EVT-${b.ticketNumber || String(b._id).slice(-6).toUpperCase()}`;
+            return [
+                ticketCode,
+                b.userId?.name || 'Unknown',
+                b.userId?.email || '',
+                b.eventId?.title || 'Deleted Event',
+                b.eventId?.category || '',
+                b.eventId?.date ? new Date(b.eventId.date).toISOString() : '',
+                b.quantity || 1,
+                b.amount ?? 0,
+                b.status || '',
+                b.paymentStatus || '',
+                b.checkedIn ? 'Yes' : 'No',
+                b.checkedInAt ? new Date(b.checkedInAt).toISOString() : '',
+                b.bookedAt ? new Date(b.bookedAt).toISOString() : ''
+            ].map(escapeCsvField).join(',');
+        });
+
+        const csvContent = `\uFEFF${header.map(escapeCsvField).join(',')}\r\n${rows.join('\r\n')}`;
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename=eventora-attendance-${fileLabel}.csv`);
+        res.status(200).send(csvContent);
+    } catch (error) {
+        res.status(500).json({ message: 'Unable to export CSV', error: error.message });
+    }
+};

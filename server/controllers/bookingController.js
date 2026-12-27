@@ -12,27 +12,59 @@ exports.bookEvent = async (req, res) => {
             return res.status(400).json({ message: `Quantity must be a whole number between 1 and ${maxTicketsPerBooking}` });
         }
 
-        const event = await Event.findById(eventId);
-        if (!event) return res.status(404).json({ message: 'Event not found' });
-        if (event.availableSeats < ticketQuantity) return res.status(409).json({ message: 'Not enough seats available' });
-
-        const existingBooking = await Booking.findOne({ userId: req.user.id, eventId });
-        if (existingBooking && existingBooking.status !== 'cancelled') {
-            return res.status(400).json({ message: 'Already booked or pending' });
-        }
-
-        const booking = await Booking.create({
+        const existingBooking = await Booking.findOne({
             userId: req.user.id,
             eventId,
-            status: 'pending',
-            organizerId: event.createdBy,
-            quantity: ticketQuantity,
-            amount: event.ticketPrice * ticketQuantity,
-            paymentStatus: event.ticketPrice === 0 ? 'successful' : 'pending',
-            ticketNumber: Math.floor(100000 + Math.random() * 900000)
+            status: { $ne: 'cancelled' }
         });
 
-        res.status(201).json({ message: 'Booking request submitted', booking });
+        if (existingBooking && ['confirmed', 'completed'].includes(existingBooking.status)) {
+            return res.status(400).json({ message: 'You have already booked this event' });
+        }
+
+        const seatCountToReserve = existingBooking ? (existingBooking.quantity || ticketQuantity) : ticketQuantity;
+
+        const updatedEvent = await Event.findOneAndUpdate(
+            { _id: eventId, availableSeats: { $gte: seatCountToReserve } },
+            { $inc: { availableSeats: -seatCountToReserve } },
+            { new: true }
+        );
+
+        if (!updatedEvent) {
+            const eventExists = await Event.exists({ _id: eventId });
+            if (!eventExists) return res.status(404).json({ message: 'Event not found' });
+            return res.status(409).json({ message: 'Not enough seats available' });
+        }
+
+        try {
+            let booking;
+            if (existingBooking && existingBooking.status === 'pending') {
+                existingBooking.status = 'confirmed';
+                existingBooking.paymentStatus = updatedEvent.ticketPrice === 0 ? 'successful' : existingBooking.paymentStatus;
+                await existingBooking.save();
+                booking = existingBooking;
+            } else {
+                booking = await Booking.create({
+                    userId: req.user.id,
+                    eventId,
+                    status: 'confirmed',
+                    organizerId: updatedEvent.createdBy,
+                    quantity: seatCountToReserve,
+                    amount: updatedEvent.ticketPrice * seatCountToReserve,
+                    paymentStatus: updatedEvent.ticketPrice === 0 ? 'successful' : 'pending',
+                    ticketNumber: Math.floor(100000 + Math.random() * 900000)
+                });
+            }
+
+            res.status(existingBooking ? 200 : 201).json({
+                message: 'Booking confirmed!',
+                booking,
+                availableSeats: updatedEvent.availableSeats
+            });
+        } catch (createError) {
+            await Event.updateOne({ _id: eventId }, { $inc: { availableSeats: seatCountToReserve } });
+            throw createError;
+        }
     } catch (error) {
         res.status(500).json({ message: 'Server Error', error: error.message });
     }

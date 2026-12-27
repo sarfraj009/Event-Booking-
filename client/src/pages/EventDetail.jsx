@@ -87,10 +87,13 @@ const EventDetail = () => {
 
         try {
             const { data } = await api.post('/bookings', { eventId: event._id, quantity });
-            setSuccessMsg('Booking requested! Awaiting admin confirmation.');
-            setMyBooking(data.booking || { status: 'pending' });
-            // Update local seats count dynamically after booking
-            setEvent({ ...event, availableSeats: event.availableSeats - Number(quantity) });
+            setSuccessMsg(data?.message || 'Booking confirmed!');
+            if (data?.booking) {
+                setMyBooking(data.booking);
+            }
+            if (typeof data?.availableSeats === 'number') {
+                setEvent((prev) => ({ ...prev, availableSeats: data.availableSeats }));
+            }
         } catch (err) {
             setError(err.response?.data?.message || 'Booking failed');
         } finally {
@@ -128,6 +131,7 @@ const EventDetail = () => {
     if (error && !event) return <div className="text-center py-20 text-xl text-red-500">{error || 'Event not found'}</div>;
 
     const isSoldOut = event.availableSeats <= 0;
+    const isAlreadyConfirmed = Boolean(myBooking && ['confirmed', 'completed'].includes(myBooking.status));
     const averageRating = Number(event.averageRating || 0);
     const reviewCount = Number(event.ratingCount || 0);
 
@@ -238,7 +242,7 @@ const EventDetail = () => {
                             </div>
                         </div>
 
-                        {!isSoldOut && (
+                        {!isSoldOut && !isAlreadyConfirmed && (
                             <div className="mb-4">
                                 <label className="block text-sm font-semibold text-gray-700 mb-2">
                                     Tickets
@@ -272,19 +276,21 @@ const EventDetail = () => {
                                         +
                                     </button>
                                 </div>
-                                <p className="mt-3 text-xs text-gray-500">Max 50 tickets per booking. Ticket number will be generated randomly after confirmation.</p>
+                                <p className="mt-3 text-xs text-gray-500">Max 50 tickets per booking. Booking confirms instantly with a ticket number.</p>
                             </div>
                         )}
 
                         <button
                             onClick={handleBooking}
-                            disabled={isSoldOut || bookingLoading || Boolean(successMsg)}
-                            className={`w-full py-4 px-6 rounded-xl font-bold text-lg transition shadow-lg ${isSoldOut || successMsg
-                                ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
-                                : 'bg-gray-900 hover:bg-black text-white hover:shadow-xl hover:-translate-y-1'
+                            disabled={isSoldOut || bookingLoading || isAlreadyConfirmed}
+                            className={`w-full py-4 px-6 rounded-xl font-bold text-lg transition shadow-lg ${isAlreadyConfirmed
+                                ? 'bg-green-600 text-white cursor-default'
+                                : isSoldOut
+                                    ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
+                                    : 'bg-gray-900 hover:bg-black text-white hover:shadow-xl hover:-translate-y-1'
                                 }`}
                         >
-                            {bookingLoading ? 'Processing...' : (successMsg ? 'Request Sent' : (isSoldOut ? 'Sold Out' : 'Confirm Registration'))}
+                            {bookingLoading ? 'Processing...' : (isAlreadyConfirmed ? 'Booking Confirmed' : (isSoldOut ? 'Sold Out' : 'Confirm Registration'))}
                         </button>
                         {error && <p className="text-red-500 mt-4 text-center font-medium bg-red-50 p-2 rounded">{error}</p>}
                         {successMsg && <p className="text-green-600 mt-4 text-center font-medium bg-green-50 p-2 rounded">{successMsg}</p>}

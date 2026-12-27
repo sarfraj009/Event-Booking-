@@ -1,31 +1,10 @@
 const Booking = require('../models/Booking');
 const Event = require('../models/Event');
-const OTP = require('../models/OTP');
-const { sendBookingEmail, sendOTPEmail } = require('../utils/email');
-
-const generateOTP = () => Math.floor(100000 + Math.random() * 900000).toString();
-
-exports.sendBookingOTP = async (req, res) => {
-    try {
-        const otp = generateOTP();
-        await OTP.findOneAndDelete({ email: req.user.email, action: 'event_booking' });
-        await OTP.create({ email: req.user.email, otp, action: 'event_booking' });
-        const emailResult = await sendOTPEmail(req.user.email, otp, 'event_booking');
-        res.json({
-            message: emailResult.sent
-                ? 'OTP sent to your email. Please verify to confirm booking.'
-                : 'OTP saved in MongoDB (email could not be sent).',
-            emailSent: emailResult.sent,
-            otpStored: true
-        });
-    } catch (error) {
-        res.status(500).json({ message: 'Error sending OTP', error: error.message });
-    }
-};
+const { sendBookingEmail } = require('../utils/email');
 
 exports.bookEvent = async (req, res) => {
     try {
-        const { eventId, otp, quantity = 1 } = req.body;
+        const { eventId, quantity = 1 } = req.body;
         const ticketQuantity = Number(quantity);
 
         const maxTicketsPerBooking = Number(process.env.MAX_TICKETS_PER_BOOKING || 50);
@@ -36,12 +15,6 @@ exports.bookEvent = async (req, res) => {
         const event = await Event.findById(eventId);
         if (!event) return res.status(404).json({ message: 'Event not found' });
         if (event.availableSeats < ticketQuantity) return res.status(409).json({ message: 'Not enough seats available' });
-
-        // Verify OTP explicitly before proceeding
-        const validOTP = await OTP.findOne({ email: req.user.email, otp, action: 'event_booking' });
-        if (!validOTP) {
-            return res.status(400).json({ message: 'Invalid or expired OTP for booking' });
-        }
 
         const existingBooking = await Booking.findOne({ userId: req.user.id, eventId });
         if (existingBooking && existingBooking.status !== 'cancelled') {
@@ -58,8 +31,6 @@ exports.bookEvent = async (req, res) => {
             paymentStatus: event.ticketPrice === 0 ? 'successful' : 'pending',
             ticketNumber: Math.floor(100000 + Math.random() * 900000)
         });
-
-        await OTP.deleteOne({ _id: validOTP._id }); // cleanup
 
         res.status(201).json({ message: 'Booking request submitted', booking });
     } catch (error) {

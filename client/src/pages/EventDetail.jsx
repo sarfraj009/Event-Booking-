@@ -12,9 +12,7 @@ const EventDetail = () => {
     const [loading, setLoading] = useState(true);
     const [bookingLoading, setBookingLoading] = useState(false);
     const [wishlist, setWishlist] = useState(false);
-    const [otp, setOtp] = useState('');
     const [quantity, setQuantity] = useState(1);
-    const [showOTP, setShowOTP] = useState(false);
     const [error, setError] = useState('');
     const [successMsg, setSuccessMsg] = useState('');
 
@@ -69,17 +67,10 @@ const EventDetail = () => {
         setSuccessMsg('');
 
         try {
-            if (!showOTP) {
-                const { data } = await api.post('/bookings/send-otp');
-                setShowOTP(true);
-                setSuccessMsg(data?.message || 'OTP generated. Please verify to confirm booking.');
-            } else {
-                await api.post('/bookings', { eventId: event._id, otp, quantity });
-                setSuccessMsg('Booking requested! Awaiting admin confirmation.');
-                setShowOTP(false);
-                // Update local seats count dynamically after booking
-                setEvent({ ...event, availableSeats: event.availableSeats - Number(quantity) });
-            }
+            await api.post('/bookings', { eventId: event._id, quantity });
+            setSuccessMsg('Booking requested! Awaiting admin confirmation.');
+            // Update local seats count dynamically after booking
+            setEvent({ ...event, availableSeats: event.availableSeats - Number(quantity) });
         } catch (err) {
             setError(err.response?.data?.message || 'Booking failed');
         } finally {
@@ -199,22 +190,7 @@ const EventDetail = () => {
                             </div>
                         </div>
 
-                        {showOTP && (
-                            <div className="mb-4">
-                                <label className="block text-sm font-semibold text-gray-700 mb-2">Enter OTP to Confirm</label>
-                                <input
-                                    type="text"
-                                    required
-                                    placeholder="6-digit code"
-                                    className="w-full px-4 py-3 rounded-xl border border-gray-200 focus:ring-2 focus:ring-gray-700 transition shadow-sm font-bold tracking-widest text-center text-lg"
-                                    value={otp}
-                                    onChange={(e) => setOtp(e.target.value)}
-                                    maxLength="6"
-                                />
-                            </div>
-                        )}
-
-                        {!showOTP && !isSoldOut && (
+                        {!isSoldOut && (
                             <div className="mb-4">
                                 <label className="block text-sm font-semibold text-gray-700 mb-2">
                                     Tickets
@@ -254,13 +230,13 @@ const EventDetail = () => {
 
                         <button
                             onClick={handleBooking}
-                            disabled={isSoldOut || bookingLoading || (showOTP && !otp)}
-                            className={`w-full py-4 px-6 rounded-xl font-bold text-lg transition shadow-lg ${isSoldOut || (successMsg && !showOTP)
+                            disabled={isSoldOut || bookingLoading || Boolean(successMsg)}
+                            className={`w-full py-4 px-6 rounded-xl font-bold text-lg transition shadow-lg ${isSoldOut || successMsg
                                 ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
                                 : 'bg-gray-900 hover:bg-black text-white hover:shadow-xl hover:-translate-y-1'
                                 }`}
                         >
-                            {bookingLoading ? 'Processing...' : (showOTP ? 'Verify OTP & Confirm' : (successMsg && !showOTP ? 'Request Sent' : (isSoldOut ? 'Sold Out' : 'Confirm Registration')))}
+                            {bookingLoading ? 'Processing...' : (successMsg ? 'Request Sent' : (isSoldOut ? 'Sold Out' : 'Confirm Registration'))}
                         </button>
                         {error && <p className="text-red-500 mt-4 text-center font-medium bg-red-50 p-2 rounded">{error}</p>}
                         {successMsg && <p className="text-green-600 mt-4 text-center font-medium bg-green-50 p-2 rounded">{successMsg}</p>}

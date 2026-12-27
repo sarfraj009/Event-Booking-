@@ -40,7 +40,7 @@ exports.bookEvent = async (req, res) => {
             let booking;
             if (existingBooking && existingBooking.status === 'pending') {
                 existingBooking.status = 'confirmed';
-                existingBooking.paymentStatus = updatedEvent.ticketPrice === 0 ? 'successful' : existingBooking.paymentStatus;
+                existingBooking.paymentStatus = 'successful';
                 await existingBooking.save();
                 booking = existingBooking;
             } else {
@@ -51,7 +51,7 @@ exports.bookEvent = async (req, res) => {
                     organizerId: updatedEvent.createdBy,
                     quantity: seatCountToReserve,
                     amount: updatedEvent.ticketPrice * seatCountToReserve,
-                    paymentStatus: updatedEvent.ticketPrice === 0 ? 'successful' : 'pending',
+                    paymentStatus: 'successful',
                     ticketNumber: Math.floor(100000 + Math.random() * 900000)
                 });
             }
@@ -96,8 +96,8 @@ exports.confirmBooking = async (req, res) => {
         booking.paymentStatus = paymentStatus === 'paid' ? 'successful' : (paymentStatus || booking.paymentStatus);
         await booking.save();
 
-        // Send email on admin confirmation
-        await sendBookingEmail(booking.userId.email, booking.userId.name, booking.eventId.title);
+        // Send email on admin confirmation without blocking response
+        sendBookingEmail(booking.userId.email, booking.userId.name, booking.eventId.title).catch(() => {});
 
         res.json({ message: 'Booking confirmed successfully', booking });
     } catch (error) {

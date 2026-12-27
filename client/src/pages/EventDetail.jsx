@@ -116,9 +116,9 @@ const EventDetail = () => {
                 </div>
             )}
 
-            <div className="p-8 md:p-12">
+            <div className="p-6 md:p-10">
                 <div className="flex flex-col md:flex-row justify-between items-start mb-8 gap-6">
-                    <div>
+                    <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-3 mb-3">
                             <div className="inline-block bg-gray-200 text-gray-800 text-xs font-bold px-3 py-1 rounded-full uppercase tracking-wide">
                                 {event.category}
@@ -132,18 +132,20 @@ const EventDetail = () => {
                                 {wishlist ? 'Saved' : 'Save'}
                             </button>
                         </div>
-                        <div className="flex items-center gap-3 mb-4">
-                            <div className="flex items-center gap-1 text-lg">{renderStars(averageRating)}</div>
-                            <span className="text-sm font-semibold text-gray-700">
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mb-4">
+                            <div className="flex items-center gap-0.5 text-lg leading-none shrink-0">{renderStars(averageRating)}</div>
+                            <span className="text-sm font-semibold text-gray-700 whitespace-nowrap">
                                 {averageRating > 0 ? `${averageRating.toFixed(1)} / 5` : 'No ratings yet'}
                             </span>
-                            <span className="text-xs text-gray-500">({reviewCount} reviews)</span>
+                            <span className="text-xs text-gray-500 whitespace-nowrap">
+                                ({reviewCount} {reviewCount === 1 ? 'review' : 'reviews'})
+                            </span>
                         </div>
                         <h1 className="text-4xl font-extrabold text-gray-900 mb-4">{event.title}</h1>
                         <p className="text-gray-600 text-lg leading-relaxed mb-6">{event.description}</p>
                     </div>
 
-                    <div className="bg-gray-50 p-6 rounded-xl border border-gray-100 min-w-[300px] w-full md:w-auto shrink-0 shadow-sm">
+                    <div className="bg-gray-50 p-6 rounded-xl border border-gray-100 w-full md:w-[320px] shrink-0 shadow-sm">
                         <h3 className="text-xl font-bold text-gray-800 mb-6">Booking Details</h3>
 
                         <div className="space-y-4 mb-8">

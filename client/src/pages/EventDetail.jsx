@@ -15,32 +15,51 @@ const EventDetail = () => {
     const [quantity, setQuantity] = useState(1);
     const [error, setError] = useState('');
     const [successMsg, setSuccessMsg] = useState('');
+    const [myBooking, setMyBooking] = useState(null);
+    const [userRating, setUserRating] = useState(0);
+    const [userReview, setUserReview] = useState('');
+    const [reviewLoading, setReviewLoading] = useState(false);
+    const [reviewError, setReviewError] = useState('');
+    const [reviewSuccess, setReviewSuccess] = useState('');
+
+    const fetchEvent = async () => {
+        try {
+            const { data } = await api.get(`/events/${id}`);
+            setEvent(data);
+        } catch (err) {
+            setError('Failed to load event details.');
+        } finally {
+            setLoading(false);
+        }
+    };
 
     useEffect(() => {
-        const fetchEvent = async () => {
-            try {
-                const { data } = await api.get(`/events/${id}`);
-                setEvent(data);
-            } catch (err) {
-                setError('Failed to load event details.');
-            } finally {
-                setLoading(false);
-            }
-        };
         fetchEvent();
     }, [id]);
 
     useEffect(() => {
-        if (!user) return;
-        const fetchWishlist = async () => {
+        if (!user) {
+            setMyBooking(null);
+            return;
+        }
+        const fetchUserData = async () => {
             try {
-                const { data } = await api.get('/users/wishlist');
-                setWishlist(Array.isArray(data) ? data.some((item) => (item._id || item) === id) : false);
+                const [wishlistRes, bookingsRes] = await Promise.all([
+                    api.get('/users/wishlist'),
+                    api.get('/bookings/my')
+                ]);
+                setWishlist(Array.isArray(wishlistRes.data) ? wishlistRes.data.some((item) => (item._id || item) === id) : false);
+                const match = Array.isArray(bookingsRes.data)
+                    ? bookingsRes.data.find((b) => (b.eventId?._id || b.eventId) === id && b.status !== 'cancelled')
+                    : null;
+                setMyBooking(match || null);
+                setUserRating(match?.rating || 0);
+                setUserReview(match?.review || '');
             } catch (error) {
-                console.error('Error fetching wishlist', error);
+                console.error('Error fetching user event data', error);
             }
         };
-        fetchWishlist();
+        fetchUserData();
     }, [user, id]);
 
     const toggleWishlist = async () => {
@@ -67,14 +86,41 @@ const EventDetail = () => {
         setSuccessMsg('');
 
         try {
-            await api.post('/bookings', { eventId: event._id, quantity });
+            const { data } = await api.post('/bookings', { eventId: event._id, quantity });
             setSuccessMsg('Booking requested! Awaiting admin confirmation.');
+            setMyBooking(data.booking || { status: 'pending' });
             // Update local seats count dynamically after booking
             setEvent({ ...event, availableSeats: event.availableSeats - Number(quantity) });
         } catch (err) {
             setError(err.response?.data?.message || 'Booking failed');
         } finally {
             setBookingLoading(false);
+        }
+    };
+
+    const handleReviewSubmit = async (e) => {
+        e.preventDefault();
+        if (!myBooking?._id) return;
+        if (!userRating) {
+            setReviewSuccess('');
+            setReviewError('Please select a star rating before submitting.');
+            return;
+        }
+        setReviewLoading(true);
+        setReviewError('');
+        setReviewSuccess('');
+        try {
+            const { data } = await api.post(`/bookings/${myBooking._id}/rating`, {
+                rating: userRating,
+                review: userReview
+            });
+            setMyBooking((prev) => ({ ...prev, ...data.booking }));
+            setReviewSuccess('Thank you! Your review has been saved.');
+            await fetchEvent();
+        } catch (err) {
+            setReviewError(err.response?.data?.message || 'Unable to submit review.');
+        } finally {
+            setReviewLoading(false);
         }
     };
 
@@ -247,6 +293,55 @@ const EventDetail = () => {
 
                 <div className="mt-8 border-t border-gray-100 pt-8">
                     <h2 className="text-2xl font-extrabold text-gray-900 mb-5">Reviews & Ratings</h2>
+
+                    {myBooking && ['confirmed', 'completed'].includes(myBooking.status) ? (
+                        <form onSubmit={handleReviewSubmit} className="bg-gray-50 border border-gray-200 rounded-xl p-5 mb-6">
+                            <p className="text-sm font-bold text-gray-800 mb-2">
+                                {myBooking.rating ? 'Update your review' : 'Rate this event'}
+                            </p>
+                            <div className="flex items-center gap-1 mb-3">
+                                {[1, 2, 3, 4, 5].map((star) => (
+                                    <button
+                                        key={star}
+                                        type="button"
+                                        onClick={() => setUserRating(star)}
+                                        aria-label={`Rate ${star} star${star > 1 ? 's' : ''}`}
+                                        className={`text-2xl leading-none transition ${userRating >= star ? 'text-yellow-500' : 'text-gray-300 hover:text-yellow-400'}`}
+                                    >
+                                        ★
+                                    </button>
+                                ))}
+                            </div>
+                            <textarea
+                                rows="3"
+                                maxLength="250"
+                                value={userReview}
+                                onChange={(e) => setUserReview(e.target.value)}
+                                placeholder="Share your experience with other attendees..."
+                                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-700 bg-white"
+                            />
+                            <div className="flex flex-wrap items-center gap-3 mt-3">
+                                <button
+                                    type="submit"
+                                    disabled={reviewLoading}
+                                    className="bg-gray-900 text-white px-5 py-2 text-sm font-bold rounded-lg hover:bg-black transition disabled:opacity-60"
+                                >
+                                    {reviewLoading ? 'Saving...' : (myBooking.rating ? 'Update Review' : 'Submit Review')}
+                                </button>
+                                {reviewError && <p className="text-sm text-red-600">{reviewError}</p>}
+                                {reviewSuccess && <p className="text-sm text-green-600">{reviewSuccess}</p>}
+                            </div>
+                        </form>
+                    ) : myBooking?.status === 'pending' ? (
+                        <p className="text-sm text-gray-600 bg-gray-50 border border-gray-200 rounded-xl p-4 mb-6">
+                            Your booking is pending confirmation. Once confirmed, you can rate and review this event here.
+                        </p>
+                    ) : (
+                        <p className="text-sm text-gray-500 mb-6">
+                            Only attendees with a confirmed booking can submit a review.
+                        </p>
+                    )}
+
                     {(!event.reviews || event.reviews.length === 0) ? (
                         <p className="text-gray-500">No reviews yet. Be the first to rate this event.</p>
                     ) : (
@@ -255,7 +350,7 @@ const EventDetail = () => {
                                 <div key={review.id} className="bg-gray-50 border border-gray-100 rounded-xl p-4">
                                     <div className="flex items-center justify-between gap-3 mb-2">
                                         <p className="font-bold text-gray-800">{review.userName}</p>
-                                        <div className="flex items-center gap-1 text-sm">{renderStars(review.rating)}</div>
+                                        <div className="flex items-center gap-0.5 text-sm leading-none shrink-0">{renderStars(review.rating)}</div>
                                     </div>
                                     <p className="text-gray-600 text-sm">{review.review || 'No comment added.'}</p>
                                     <p className="mt-2 text-[11px] uppercase tracking-wide text-gray-400">

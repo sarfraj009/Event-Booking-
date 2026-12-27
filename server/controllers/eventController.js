@@ -24,7 +24,7 @@ exports.getEvents = async (req, res) => {
         if (req.query.upcoming === 'true') filters.date = { $gte: new Date() };
 
         const page = Math.max(Number(req.query.page) || 1, 1);
-        const limit = Math.min(Math.max(Number(req.query.limit) || 12, 1), 50);
+        const limit = Math.min(Math.max(Number(req.query.limit) || 12, 1), 100);
         const sort = req.query.sort === 'priceAsc' ? { ticketPrice: 1 } :
             req.query.sort === 'priceDesc' ? { ticketPrice: -1 } :
                 req.query.sort === 'popular' ? { views: -1, wishlistCount: -1 } : { date: 1 };

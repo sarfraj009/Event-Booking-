@@ -44,7 +44,7 @@ const Home = () => {
 
     const fetchEvents = async () => {
         try {
-            const params = new URLSearchParams({ search, sort: filters.sort, limit: '50' });
+            const params = new URLSearchParams({ search, sort: filters.sort, limit: '100' });
             if (filters.category) params.set('category', filters.category);
             if (filters.free) params.set('free', filters.free);
             const { data } = await api.get(`/events?${params.toString()}`);

@@ -58,6 +58,7 @@ const AdminDashboard = () => {
             revenueMap[label] = (revenueMap[label] || 0) + Number(b.amount || 0);
         });
         const revenueByEvent = Object.entries(revenueMap)
+            .filter(([, revenue]) => revenue > 0)
             .map(([name, revenue]) => ({
                 name: name.length > 14 ? `${name.slice(0, 14)}…` : name,
                 fullName: name,
@@ -340,11 +341,13 @@ const AdminDashboard = () => {
                                     <YAxis tick={{ fill: '#64748b', fontSize: 11 }} axisLine={false} tickLine={false} />
                                     <Tooltip
                                         cursor={{ fill: '#f8fafc' }}
-                                        contentStyle={{ background: '#0b0f19', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 12, color: '#fff', fontSize: 12 }}
+                                        contentStyle={{ background: '#0b0f19', border: '1px solid rgba(212,175,55,0.35)', borderRadius: 12, color: '#f8fafc', fontSize: 12, padding: '10px 14px' }}
+                                        labelStyle={{ color: '#ffffff', fontWeight: 700, marginBottom: 4 }}
+                                        itemStyle={{ color: '#fbbf24', fontWeight: 700 }}
                                         formatter={(value) => [`₹${Number(value).toLocaleString()}`, 'Revenue']}
                                         labelFormatter={(_, payload) => payload?.[0]?.payload?.fullName || ''}
                                     />
-                                    <Bar dataKey="revenue" fill="#0b0f19" radius={[8, 8, 0, 0]} maxBarSize={48} />
+                                    <Bar dataKey="revenue" fill="#0b0f19" radius={[8, 8, 0, 0]} maxBarSize={48} minPointSize={4} />
                                 </BarChart>
                             </ResponsiveContainer>
                         </div>
@@ -378,7 +381,9 @@ const AdminDashboard = () => {
                                             ))}
                                         </Pie>
                                         <Tooltip
-                                            contentStyle={{ background: '#0b0f19', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 12, color: '#fff', fontSize: 12 }}
+                                            contentStyle={{ background: '#0b0f19', border: '1px solid rgba(212,175,55,0.35)', borderRadius: 12, color: '#f8fafc', fontSize: 12, padding: '8px 12px' }}
+                                            itemStyle={{ color: '#fbbf24', fontWeight: 700 }}
+                                            formatter={(value, name) => [`${value} booking${value === 1 ? '' : 's'}`, name]}
                                         />
                                     </PieChart>
                                 </ResponsiveContainer>

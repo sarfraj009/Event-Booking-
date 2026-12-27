@@ -10,8 +10,14 @@ exports.sendBookingOTP = async (req, res) => {
         const otp = generateOTP();
         await OTP.findOneAndDelete({ email: req.user.email, action: 'event_booking' });
         await OTP.create({ email: req.user.email, otp, action: 'event_booking' });
-        await sendOTPEmail(req.user.email, otp, 'event_booking');
-        res.json({ message: 'OTP sent successfully' });
+        const emailResult = await sendOTPEmail(req.user.email, otp, 'event_booking');
+        res.json({
+            message: emailResult.sent
+                ? 'OTP sent to your email. Please verify to confirm booking.'
+                : 'OTP saved in MongoDB (email could not be sent).',
+            emailSent: emailResult.sent,
+            otpStored: true
+        });
     } catch (error) {
         res.status(500).json({ message: 'Error sending OTP', error: error.message });
     }

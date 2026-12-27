@@ -70,9 +70,9 @@ const EventDetail = () => {
 
         try {
             if (!showOTP) {
-                await api.post('/bookings/send-otp');
+                const { data } = await api.post('/bookings/send-otp');
                 setShowOTP(true);
-                setSuccessMsg('OTP sent to your email. Please verify to confirm booking.');
+                setSuccessMsg(data?.message || 'OTP generated. Please verify to confirm booking.');
             } else {
                 await api.post('/bookings', { eventId: event._id, otp, quantity });
                 setSuccessMsg('Booking requested! Awaiting admin confirmation.');

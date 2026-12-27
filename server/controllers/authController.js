@@ -36,12 +36,17 @@ exports.register = async (req, res) => {
         });
 
         const otp = generateOTP();
+        await OTP.findOneAndDelete({ email: normalizedEmail, action: 'account_verification' });
         await OTP.create({ email: normalizedEmail, otp, action: 'account_verification' });
-        await sendOTPEmail(normalizedEmail, otp, 'account_verification');
+        const emailResult = await sendOTPEmail(normalizedEmail, otp, 'account_verification');
 
         res.status(201).json({
-            message: 'OTP sent to email. Please verify.',
-            email: user.email
+            message: emailResult.sent
+                ? 'OTP sent to your email. Please verify.'
+                : 'OTP saved in MongoDB (email could not be sent).',
+            email: user.email,
+            emailSent: emailResult.sent,
+            otpStored: true
         });
     } catch (error) {
         res.status(500).json({ message: 'Server Error', error: error.message });
@@ -65,8 +70,16 @@ exports.login = async (req, res) => {
             const otp = generateOTP();
             await OTP.findOneAndDelete({ email: user.email, action: 'account_verification' });
             await OTP.create({ email: user.email, otp, action: 'account_verification' });
-            await sendOTPEmail(user.email, otp, 'account_verification');
-            return res.status(403).json({ message: 'Account not verified', needsVerification: true, email: user.email });
+            const emailResult = await sendOTPEmail(user.email, otp, 'account_verification');
+            return res.status(403).json({
+                message: emailResult.sent
+                    ? 'Account not verified. A new OTP has been sent to your email.'
+                    : 'Account not verified. OTP saved in MongoDB (email could not be sent).',
+                needsVerification: true,
+                email: user.email,
+                emailSent: emailResult.sent,
+                otpStored: true
+            });
         }
 
         if (user.role === 'organizer' && !user.organizerApproved) {

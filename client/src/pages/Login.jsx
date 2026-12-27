@@ -30,7 +30,7 @@ const Login = () => {
         } catch (err) {
             if (err.needsVerification) {
                 setShowOTP(true);
-                setError('Account not verified. A new OTP has been sent to your email.');
+                setError(err.message || 'Account not verified. Please enter the OTP.');
             } else {
                 setError(err.message || err);
             }

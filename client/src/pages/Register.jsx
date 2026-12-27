@@ -9,6 +9,7 @@ const Register = () => {
     const [role, setRole] = useState('user');
     const [otp, setOtp] = useState('');
     const [showOTP, setShowOTP] = useState(false);
+    const [infoMsg, setInfoMsg] = useState('');
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
 
@@ -21,8 +22,9 @@ const Register = () => {
         setError('');
         try {
             if (!showOTP) {
-                await register(name, email, password, role);
+                const data = await register(name, email, password, role);
                 setShowOTP(true);
+                setInfoMsg(data?.message || 'OTP generated. Please verify your account.');
                 setError('');
             } else {
                 await verifyOTP(email, otp);
@@ -89,7 +91,7 @@ const Register = () => {
                 ) : (
                     <div>
                         <p className="text-sm text-green-700 bg-green-50 p-3 mb-4 rounded border border-green-200">
-                            An OTP has been sent to your email. Please verify your account.
+                            {infoMsg || 'OTP generated. Please verify your account.'}
                         </p>
                         <label className="block text-sm font-semibold text-gray-700 mb-2">Verification Code (OTP)</label>
                         <input

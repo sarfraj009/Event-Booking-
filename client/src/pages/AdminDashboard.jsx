@@ -416,13 +416,11 @@ const AdminDashboard = () => {
                                             </div>
                                         )}
 
-                                        {booking.status === 'cancelled' && (
-                                            <div className="mt-3">
-                                                <button onClick={() => handleDeleteBookingPermanently(booking._id)} className="w-full bg-red-50 text-red-600 hover:bg-red-600 hover:text-white border border-red-200 text-xs font-bold py-2.5 px-3 rounded-lg transition">
-                                                    Delete Permanently
-                                                </button>
-                                            </div>
-                                        )}
+                                        <div className="mt-3">
+                                            <button onClick={() => handleDeleteBookingPermanently(booking._id)} className="w-full bg-red-50 text-red-600 hover:bg-red-600 hover:text-white border border-red-200 text-xs font-bold py-2.5 px-3 rounded-lg transition">
+                                                Delete Permanently
+                                            </button>
+                                        </div>
                                     </li>
                                 ))
                             }

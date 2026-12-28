@@ -1,72 +1,254 @@
+const mongoose = require('mongoose');
 const Booking = require('../models/Booking');
 const Event = require('../models/Event');
 const { sendBookingEmail } = require('../utils/email');
 
+const emitSeatUpdate = async (req, eventId, extra = {}) => {
+    try {
+        const io = req.app?.get('io');
+        if (!io) return;
+        const event = await Event.findById(eventId).select('title totalSeats availableSeats');
+        if (!event) return;
+        const activeBookings = await Booking.find({
+            eventId: event._id,
+            status: { $in: ['confirmed', 'completed', 'pending'] },
+            selectedSeats: { $exists: true, $ne: [] }
+        }).select('selectedSeats');
+        const bookedSeats = Array.from(
+            new Set(activeBookings.flatMap((b) => Array.isArray(b.selectedSeats) ? b.selectedSeats : []))
+        );
+        io.emit('seatsUpdated', {
+            eventId: String(event._id),
+            eventTitle: event.title,
+            totalSeats: event.totalSeats,
+            availableSeats: event.availableSeats,
+            bookedSeats,
+            ...extra
+        });
+    } catch (err) {
+        console.error('Socket emit error:', err.message);
+    }
+};
+
+const normalizeSeats = (rawSeats) => {
+    if (!Array.isArray(rawSeats)) return [];
+    return Array.from(new Set(rawSeats.map((s) => String(s || '').trim().toUpperCase()).filter((s) => /^[A-Z]\d{1,2}$/.test(s))));
+};
+
+const buildMemberPasses = (ticketNumber, teamMembers, selectedSeats, fallbackName, quantity) => {
+    const names = Array.isArray(teamMembers)
+        ? teamMembers.map((m) => String(m || '').trim()).filter(Boolean)
+        : [];
+    if (names.length === 0 && selectedSeats.length === 0) return [];
+    const total = Math.max(quantity, names.length);
+    return Array.from({ length: total }).map((_, idx) => ({
+        name: names[idx] || (idx === 0 ? fallbackName : `Member ${idx + 1}`),
+        seat: selectedSeats[idx] || '',
+        passCode: `EVT-${ticketNumber}-${idx + 1}`
+    }));
+};
+
+const createConfirmedBooking = async ({ user, eventId, quantity, selectedSeats, teamName, teamMembers, bundleId = null, discountPercent = 0 }) => {
+    const seats = normalizeSeats(selectedSeats);
+    const qty = seats.length > 0 ? seats.length : Number(quantity || 1);
+
+    const maxTicketsPerBooking = Number(process.env.MAX_TICKETS_PER_BOOKING || 50);
+    if (!Number.isInteger(qty) || qty < 1 || qty > maxTicketsPerBooking) {
+        const err = new Error(`Quantity must be a whole number between 1 and ${maxTicketsPerBooking}`);
+        err.statusCode = 400;
+        throw err;
+    }
+
+    const existingBooking = await Booking.findOne({
+        userId: user.id,
+        eventId,
+        status: { $ne: 'cancelled' }
+    });
+
+    if (existingBooking && ['confirmed', 'completed'].includes(existingBooking.status)) {
+        const err = new Error('You have already booked this event');
+        err.statusCode = 400;
+        throw err;
+    }
+
+    if (seats.length > 0) {
+        const conflicting = await Booking.find({
+            eventId,
+            status: { $in: ['confirmed', 'completed', 'pending'] },
+            selectedSeats: { $in: seats }
+        }).select('selectedSeats');
+        const taken = conflicting.flatMap((b) => b.selectedSeats || []).filter((s) => seats.includes(s));
+        if (taken.length > 0) {
+            const err = new Error(`Seat(s) already booked: ${Array.from(new Set(taken)).join(', ')}`);
+            err.statusCode = 409;
+            throw err;
+        }
+    }
+
+    const seatCountToReserve = existingBooking && seats.length === 0 ? (existingBooking.quantity || qty) : qty;
+
+    const updatedEvent = await Event.findOneAndUpdate(
+        { _id: eventId, availableSeats: { $gte: seatCountToReserve } },
+        { $inc: { availableSeats: -seatCountToReserve } },
+        { new: true }
+    );
+
+    if (!updatedEvent) {
+        const eventExists = await Event.exists({ _id: eventId });
+        const err = new Error(eventExists ? 'Not enough seats available' : 'Event not found');
+        err.statusCode = eventExists ? 409 : 404;
+        throw err;
+    }
+
+    const originalAmount = updatedEvent.ticketPrice * seatCountToReserve;
+    const finalAmount = Math.round(originalAmount * (1 - discountPercent / 100));
+    const ticketNumber = existingBooking?.ticketNumber || Math.floor(100000 + Math.random() * 900000);
+    const cleanTeamName = typeof teamName === 'string' ? teamName.trim().slice(0, 80) : '';
+    const cleanMembers = Array.isArray(teamMembers)
+        ? teamMembers.map((m) => String(m || '').trim().slice(0, 60)).filter(Boolean).slice(0, seatCountToReserve)
+        : [];
+    const memberPasses = buildMemberPasses(ticketNumber, cleanMembers, seats, user.name || 'Attendee', seatCountToReserve);
+
+    try {
+        let booking;
+        if (existingBooking && existingBooking.status === 'pending') {
+            existingBooking.status = 'confirmed';
+            existingBooking.paymentStatus = 'successful';
+            existingBooking.quantity = seatCountToReserve;
+            existingBooking.originalAmount = originalAmount;
+            existingBooking.discountPercent = discountPercent;
+            existingBooking.amount = finalAmount;
+            existingBooking.bundleId = bundleId;
+            existingBooking.ticketNumber = ticketNumber;
+            if (seats.length > 0) existingBooking.selectedSeats = seats;
+            if (cleanTeamName) existingBooking.teamName = cleanTeamName;
+            if (cleanMembers.length > 0) existingBooking.teamMembers = cleanMembers;
+            if (memberPasses.length > 0) existingBooking.memberPasses = memberPasses;
+            await existingBooking.save();
+            booking = existingBooking;
+        } else {
+            booking = await Booking.create({
+                userId: user.id,
+                eventId,
+                status: 'confirmed',
+                organizerId: updatedEvent.createdBy,
+                quantity: seatCountToReserve,
+                originalAmount,
+                discountPercent,
+                amount: finalAmount,
+                bundleId,
+                paymentStatus: 'successful',
+                ticketNumber,
+                selectedSeats: seats,
+                teamName: cleanTeamName,
+                teamMembers: cleanMembers,
+                memberPasses
+            });
+        }
+        return { booking, updatedEvent, seatCountToReserve, isUpgrade: Boolean(existingBooking) };
+    } catch (createError) {
+        await Event.updateOne({ _id: eventId }, { $inc: { availableSeats: seatCountToReserve } });
+        throw createError;
+    }
+};
+
 exports.bookEvent = async (req, res) => {
     try {
-        const { eventId, quantity = 1 } = req.body;
-        const ticketQuantity = Number(quantity);
-
-        const maxTicketsPerBooking = Number(process.env.MAX_TICKETS_PER_BOOKING || 50);
-        if (!Number.isInteger(ticketQuantity) || ticketQuantity < 1 || ticketQuantity > maxTicketsPerBooking) {
-            return res.status(400).json({ message: `Quantity must be a whole number between 1 and ${maxTicketsPerBooking}` });
-        }
-
-        const existingBooking = await Booking.findOne({
-            userId: req.user.id,
+        const { eventId, quantity = 1, selectedSeats = [], teamName = '', teamMembers = [] } = req.body;
+        const { booking, updatedEvent, seatCountToReserve, isUpgrade } = await createConfirmedBooking({
+            user: req.user,
             eventId,
-            status: { $ne: 'cancelled' }
+            quantity,
+            selectedSeats,
+            teamName,
+            teamMembers
         });
 
-        if (existingBooking && ['confirmed', 'completed'].includes(existingBooking.status)) {
-            return res.status(400).json({ message: 'You have already booked this event' });
-        }
+        emitSeatUpdate(req, eventId, { delta: -seatCountToReserve, action: 'booked' });
 
-        const seatCountToReserve = existingBooking ? (existingBooking.quantity || ticketQuantity) : ticketQuantity;
-
-        const updatedEvent = await Event.findOneAndUpdate(
-            { _id: eventId, availableSeats: { $gte: seatCountToReserve } },
-            { $inc: { availableSeats: -seatCountToReserve } },
-            { new: true }
-        );
-
-        if (!updatedEvent) {
-            const eventExists = await Event.exists({ _id: eventId });
-            if (!eventExists) return res.status(404).json({ message: 'Event not found' });
-            return res.status(409).json({ message: 'Not enough seats available' });
-        }
-
-        try {
-            let booking;
-            if (existingBooking && existingBooking.status === 'pending') {
-                existingBooking.status = 'confirmed';
-                existingBooking.paymentStatus = 'successful';
-                await existingBooking.save();
-                booking = existingBooking;
-            } else {
-                booking = await Booking.create({
-                    userId: req.user.id,
-                    eventId,
-                    status: 'confirmed',
-                    organizerId: updatedEvent.createdBy,
-                    quantity: seatCountToReserve,
-                    amount: updatedEvent.ticketPrice * seatCountToReserve,
-                    paymentStatus: 'successful',
-                    ticketNumber: Math.floor(100000 + Math.random() * 900000)
-                });
-            }
-
-            res.status(existingBooking ? 200 : 201).json({
-                message: 'Booking confirmed!',
-                booking,
-                availableSeats: updatedEvent.availableSeats
-            });
-        } catch (createError) {
-            await Event.updateOne({ _id: eventId }, { $inc: { availableSeats: seatCountToReserve } });
-            throw createError;
-        }
+        res.status(isUpgrade ? 200 : 201).json({
+            message: 'Booking confirmed!',
+            booking,
+            availableSeats: updatedEvent.availableSeats
+        });
     } catch (error) {
-        res.status(500).json({ message: 'Server Error', error: error.message });
+        res.status(error.statusCode || 500).json({ message: error.message || 'Server Error' });
+    }
+};
+
+exports.bookBundle = async (req, res) => {
+    const items = Array.isArray(req.body?.items) ? req.body.items : [];
+    if (items.length === 0) {
+        return res.status(400).json({ message: 'Your cart is empty.' });
+    }
+
+    // Deduplicate event IDs
+    const seen = new Set();
+    const uniqueItems = [];
+    for (const item of items) {
+        const id = String(item?.eventId || '');
+        if (!mongoose.Types.ObjectId.isValid(id) || seen.has(id)) continue;
+        seen.add(id);
+        uniqueItems.push({
+            eventId: id,
+            quantity: Number(item?.quantity || 1),
+            selectedSeats: Array.isArray(item?.selectedSeats) ? item.selectedSeats : [],
+            teamName: item?.teamName || '',
+            teamMembers: Array.isArray(item?.teamMembers) ? item.teamMembers : []
+        });
+    }
+
+    if (uniqueItems.length === 0) {
+        return res.status(400).json({ message: 'No valid events in cart.' });
+    }
+
+    const discountPercent = uniqueItems.length >= 3 ? 15 : uniqueItems.length === 2 ? 10 : 0;
+    const bundleId = `BND-${Math.floor(100000 + Math.random() * 900000)}`;
+    const created = [];
+
+    try {
+        for (const item of uniqueItems) {
+            const result = await createConfirmedBooking({
+                user: req.user,
+                eventId: item.eventId,
+                quantity: item.quantity,
+                selectedSeats: item.selectedSeats,
+                teamName: item.teamName,
+                teamMembers: item.teamMembers,
+                bundleId,
+                discountPercent
+            });
+            created.push(result);
+        }
+
+        for (const resItem of created) {
+            emitSeatUpdate(req, resItem.updatedEvent._id, { delta: -resItem.seatCountToReserve, action: 'bundle_booked' });
+        }
+
+        const totalOriginal = created.reduce((sum, r) => sum + (r.booking.originalAmount ?? r.booking.amount), 0);
+        const totalPaid = created.reduce((sum, r) => sum + r.booking.amount, 0);
+
+        res.status(201).json({
+            message: discountPercent > 0
+                ? `Bundle confirmed! You saved ${discountPercent}% (₹${totalOriginal - totalPaid}).`
+                : 'Booking confirmed!',
+            bundleId,
+            discountPercent,
+            totalOriginal,
+            totalPaid,
+            bookings: created.map((r) => r.booking)
+        });
+    } catch (error) {
+        // Roll back any already-created bookings in this bundle
+        for (const prev of created) {
+            try {
+                await Booking.findByIdAndDelete(prev.booking._id);
+                await Event.updateOne({ _id: prev.updatedEvent._id }, { $inc: { availableSeats: prev.seatCountToReserve } });
+            } catch {
+                // Best-effort rollback
+            }
+        }
+        res.status(error.statusCode || 500).json({ message: error.message || 'Bundle checkout failed' });
     }
 };
 
@@ -151,6 +333,10 @@ exports.cancelBooking = async (req, res) => {
         booking.cancellationDate = new Date();
         await booking.save();
 
+        if (wasConfirmed) {
+            emitSeatUpdate(req, booking.eventId, { delta: booking.quantity || 1, action: 'cancelled' });
+        }
+
         res.json({ message: 'Booking cancelled successfully' });
     } catch (error) {
         res.status(500).json({ message: 'Server Error', error: error.message });
@@ -174,7 +360,13 @@ exports.deleteBooking = async (req, res) => {
             }
         }
 
+        const wasConfirmed = booking.status === 'confirmed';
+        const restoredEventId = booking.eventId;
+        const restoredQty = booking.quantity || 1;
         await Booking.findByIdAndDelete(req.params.id);
+        if (wasConfirmed) {
+            emitSeatUpdate(req, restoredEventId, { delta: restoredQty, action: 'deleted' });
+        }
         res.json({ message: 'Booking deleted permanently' });
     } catch (error) {
         res.status(500).json({ message: 'Server Error', error: error.message });
@@ -226,8 +418,6 @@ exports.rateBooking = async (req, res) => {
         res.status(500).json({ message: 'Server Error', error: error.message });
     }
 };
-
-const mongoose = require('mongoose');
 
 const parseTicketCodeInput = (rawInput) => {
     const trimmed = String(rawInput || '').trim();
@@ -468,5 +658,85 @@ exports.exportBookingsCSV = async (req, res) => {
         res.status(200).send(csvContent);
     } catch (error) {
         res.status(500).json({ message: 'Unable to export CSV', error: error.message });
+    }
+};
+
+exports.getDemandInsights = async (req, res) => {
+    try {
+        const [events, bookings] = await Promise.all([
+            Event.find({ status: { $ne: 'cancelled' } }).select('title category totalSeats availableSeats ticketPrice'),
+            Booking.find({}).populate('userId', 'name email').populate('eventId', 'title category')
+        ]);
+
+        const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        const dayCounts = dayNames.map((day) => ({ day, bookings: 0 }));
+        const hourCounts = Array.from({ length: 24 }, (_, h) => ({
+            hour: `${String(h).padStart(2, '0')}:00`,
+            bookings: 0
+        }));
+
+        const attendeeMap = {};
+        let cancelledCount = 0;
+
+        bookings.forEach((b) => {
+            if (b.status === 'cancelled') {
+                cancelledCount += 1;
+                return;
+            }
+            const dt = new Date(b.bookedAt || b.createdAt || Date.now());
+            dayCounts[dt.getDay()].bookings += 1;
+            hourCounts[dt.getHours()].bookings += 1;
+
+            if (b.userId?._id) {
+                const uid = String(b.userId._id);
+                if (!attendeeMap[uid]) {
+                    attendeeMap[uid] = {
+                        userId: uid,
+                        name: b.userId.name || 'User',
+                        email: b.userId.email || '',
+                        bookingsCount: 0,
+                        totalPasses: 0,
+                        totalSpent: 0
+                    };
+                }
+                attendeeMap[uid].bookingsCount += 1;
+                attendeeMap[uid].totalPasses += Number(b.quantity || 1);
+                if (['paid', 'successful'].includes(b.paymentStatus)) {
+                    attendeeMap[uid].totalSpent += Number(b.amount || 0);
+                }
+            }
+        });
+
+        const occupancy = events
+            .map((e) => {
+                const total = Math.max(1, Number(e.totalSeats || 1));
+                const booked = Math.max(0, total - Number(e.availableSeats || 0));
+                return {
+                    eventId: e._id,
+                    title: e.title,
+                    category: e.category,
+                    booked,
+                    totalSeats: total,
+                    occupancyPct: Math.min(100, Math.round((booked / total) * 100))
+                };
+            })
+            .sort((a, b) => b.occupancyPct - a.occupancyPct || b.booked - a.booked)
+            .slice(0, 8);
+
+        const topAttendees = Object.values(attendeeMap)
+            .sort((a, b) => b.totalPasses - a.totalPasses || b.totalSpent - a.totalSpent)
+            .slice(0, 8);
+
+        const cancellationRate = bookings.length > 0 ? Math.round((cancelledCount / bookings.length) * 100) : 0;
+
+        res.json({
+            occupancy,
+            peakDays: dayCounts,
+            peakHours: hourCounts.filter((h) => h.bookings > 0 || ['09:00', '12:00', '15:00', '18:00', '21:00'].includes(h.hour)),
+            topAttendees,
+            cancellationRate
+        });
+    } catch (error) {
+        res.status(500).json({ message: 'Unable to load insights', error: error.message });
     }
 };

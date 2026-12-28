@@ -156,3 +156,29 @@ exports.deleteEvent = async (req, res) => {
         res.status(500).json({ message: 'Server Error', error: error.message });
     }
 };
+
+exports.getEventSeats = async (req, res) => {
+    try {
+        const event = await Event.findById(req.params.id).select('title totalSeats availableSeats');
+        if (!event) return res.status(404).json({ message: 'Event not found' });
+
+        const bookings = await Booking.find({
+            eventId: event._id,
+            status: { $in: ['confirmed', 'completed', 'pending'] },
+            selectedSeats: { $exists: true, $ne: [] }
+        }).select('selectedSeats');
+
+        const bookedSeats = Array.from(
+            new Set(bookings.flatMap((b) => Array.isArray(b.selectedSeats) ? b.selectedSeats : []))
+        );
+
+        res.json({
+            eventId: event._id,
+            totalSeats: event.totalSeats,
+            availableSeats: event.availableSeats,
+            bookedSeats
+        });
+    } catch (error) {
+        res.status(500).json({ message: 'Unable to load seats', error: error.message });
+    }
+};

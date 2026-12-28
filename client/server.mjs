@@ -1,5 +1,7 @@
 import http from 'node:http';
 import https from 'node:https';
+import net from 'node:net';
+import tls from 'node:tls';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +19,7 @@ const MIME_TYPES = {
     '.mjs': 'application/javascript; charset=utf-8',
     '.css': 'text/css; charset=utf-8',
     '.json': 'application/json; charset=utf-8',
+    '.webmanifest': 'application/manifest+json; charset=utf-8',
     '.svg': 'image/svg+xml',
     '.png': 'image/png',
     '.jpg': 'image/jpeg',
@@ -30,6 +33,12 @@ const MIME_TYPES = {
     '.txt': 'text/plain; charset=utf-8',
     '.map': 'application/json; charset=utf-8',
 };
+
+const shouldProxy = (urlPath) =>
+    urlPath === '/api' ||
+    urlPath.startsWith('/api/') ||
+    urlPath === '/socket.io' ||
+    urlPath.startsWith('/socket.io/');
 
 const proxyToBackend = (req, res) => {
     const client = backendTarget.protocol === 'https:' ? https : http;
@@ -54,7 +63,7 @@ const proxyToBackend = (req, res) => {
     );
 
     proxyReq.on('error', (err) => {
-        console.error('API proxy error:', err.message);
+        console.error('Proxy error:', err.message);
         if (!res.headersSent) {
             res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
         }
@@ -68,13 +77,14 @@ const serveFile = (filePath, req, res, statusCode = 200) => {
     const ext = path.extname(filePath).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
     const isAsset = filePath.includes(`${path.sep}assets${path.sep}`);
+    const isSw = path.basename(filePath) === 'sw.js';
     const stat = fs.statSync(filePath);
 
     res.writeHead(statusCode, {
         'Content-Type': contentType,
         'Content-Length': stat.size,
         'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': isAsset ? 'public, max-age=31536000, immutable' : 'no-cache',
+        'Cache-Control': isSw ? 'no-cache, no-store, must-revalidate' : (isAsset ? 'public, max-age=31536000, immutable' : 'no-cache'),
     });
 
     if (req.method === 'HEAD') {
@@ -88,7 +98,7 @@ const server = http.createServer((req, res) => {
     const rawUrl = req.url || '/';
     const urlPath = rawUrl.split('?')[0];
 
-    if (urlPath === '/api' || urlPath.startsWith('/api/')) {
+    if (shouldProxy(urlPath)) {
         return proxyToBackend(req, res);
     }
 
@@ -121,6 +131,50 @@ const server = http.createServer((req, res) => {
     res.end('Not Found');
 });
 
+// Proxy WebSocket upgrades (Socket.io) cleanly to backend
+server.on('upgrade', (req, clientSocket, head) => {
+    const rawUrl = req.url || '/';
+    const urlPath = rawUrl.split('?')[0];
+    if (!shouldProxy(urlPath)) {
+        clientSocket.destroy();
+        return;
+    }
+
+    const isHttps = backendTarget.protocol === 'https:';
+    const port = Number(backendTarget.port || (isHttps ? 443 : 80));
+
+    const connectUpstream = () => {
+        if (isHttps) {
+            return tls.connect({ host: backendTarget.hostname, port, servername: backendTarget.hostname });
+        }
+        return net.connect({ host: backendTarget.hostname, port });
+    };
+
+    const upstream = connectUpstream();
+
+    upstream.on('connect', () => {
+        const headerLines = [`${req.method} ${req.url} HTTP/${req.httpVersion}`];
+        for (const [key, val] of Object.entries(req.headers)) {
+            if (key.toLowerCase() === 'host') {
+                headerLines.push(`Host: ${backendTarget.host}`);
+            } else if (Array.isArray(val)) {
+                val.forEach((v) => headerLines.push(`${key}: ${v}`));
+            } else if (val !== undefined) {
+                headerLines.push(`${key}: ${val}`);
+            }
+        }
+        headerLines.push('', '');
+        upstream.write(headerLines.join('\r\n'));
+        if (head && head.length) upstream.write(head);
+
+        upstream.pipe(clientSocket);
+        clientSocket.pipe(upstream);
+    });
+
+    upstream.on('error', () => clientSocket.destroy());
+    clientSocket.on('error', () => upstream.destroy());
+});
+
 server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Eventora frontend listening on port ${PORT} (proxying /api -> ${BACKEND_URL})`);
+    console.log(`Eventora frontend listening on port ${PORT} (proxying /api & /socket.io -> ${BACKEND_URL})`);
 });

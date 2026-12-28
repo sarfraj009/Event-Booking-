@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const PDFDocument = require('pdfkit');
 const QRCode = require('qrcode');
 const Booking = require('../models/Booking');
@@ -50,24 +51,37 @@ exports.downloadTicket = async (req, res) => {
         doc.fillColor('#111827').fontSize(18).text(booking.eventId.title, 32, 130, { width: doc.page.width - 64 });
         doc.fillColor('#6b7280').fontSize(10).text(String(booking.eventId.category || 'EVENT').toUpperCase(), 32, doc.y + 4, { characterSpacing: 1 });
 
-        const infoTop = doc.y + 22;
+        const infoTop = doc.y + 18;
         const leftX = 32;
         const rightX = doc.page.width / 2 + 8;
 
         const drawField = (label, value, x, y, width = 165) => {
             doc.fillColor('#9ca3af').fontSize(8).text(label.toUpperCase(), x, y, { width, characterSpacing: 1 });
-            doc.fillColor('#111827').fontSize(11).text(value, x, y + 12, { width });
+            doc.fillColor('#111827').fontSize(10.5).text(value, x, y + 11, { width, ellipsis: true, lineBreak: false });
         };
 
         drawField('Date & Time', new Date(booking.eventId.date).toLocaleString(), leftX, infoTop);
         drawField('Venue', booking.eventId.location || 'TBA', rightX, infoTop);
-        drawField('Attendee', booking.userId?.name || 'Guest', leftX, infoTop + 48);
-        drawField('Tickets', `${booking.quantity || 1} Pass${(booking.quantity || 1) > 1 ? 'es' : ''}`, rightX, infoTop + 48);
-        drawField('Amount', booking.amount === 0 ? 'FREE' : `INR ${booking.amount}`, leftX, infoTop + 96);
-        drawField('Payment', String(booking.paymentStatus || 'successful').toUpperCase().replace('_', ' '), rightX, infoTop + 96);
+        drawField('Attendee', booking.userId?.name || 'Guest', leftX, infoTop + 38);
+        drawField('Tickets', `${booking.quantity || 1} Pass${(booking.quantity || 1) > 1 ? 'es' : ''}`, rightX, infoTop + 38);
+        drawField('Amount', booking.amount === 0 ? 'FREE' : `INR ${booking.amount}${booking.discountPercent ? ` (${booking.discountPercent}% off)` : ''}`, leftX, infoTop + 76);
+        drawField('Payment', String(booking.paymentStatus || 'successful').toUpperCase().replace('_', ' '), rightX, infoTop + 76);
+
+        let extraY = infoTop + 114;
+        if (Array.isArray(booking.selectedSeats) && booking.selectedSeats.length > 0) {
+            drawField('Selected Seats', booking.selectedSeats.join(', '), leftX, extraY, doc.page.width - 64);
+            extraY += 34;
+        }
+        if (booking.teamName) {
+            const membersText = Array.isArray(booking.teamMembers) && booking.teamMembers.length > 0
+                ? `${booking.teamName} (${booking.teamMembers.join(', ')})`
+                : booking.teamName;
+            drawField('Team / Group', membersText, leftX, extraY, doc.page.width - 64);
+            extraY += 34;
+        }
 
         // Perforated divider
-        const dividerY = infoTop + 150;
+        const dividerY = Math.min(extraY + 8, doc.page.height - 190);
         doc.save()
             .moveTo(24, dividerY)
             .lineTo(doc.page.width - 24, dividerY)
@@ -82,17 +96,17 @@ exports.downloadTicket = async (req, res) => {
         doc.circle(doc.page.width, dividerY, 10).fill('#f3f4f6');
 
         // QR Code section
-        const qrSize = 116;
+        const qrSize = 104;
         const qrX = (doc.page.width - qrSize) / 2;
-        const qrY = dividerY + 22;
+        const qrY = dividerY + 18;
         doc.roundedRect(qrX - 10, qrY - 10, qrSize + 20, qrSize + 20, 12).lineWidth(1).strokeColor('#e5e7eb').stroke();
         doc.image(qrBuffer, qrX, qrY, { width: qrSize, height: qrSize });
 
-        doc.fillColor('#374151').fontSize(9).text('Scan this QR code at the venue entrance for quick check-in.', 32, qrY + qrSize + 22, {
+        doc.fillColor('#374151').fontSize(9).text('Scan this QR code at the venue entrance for quick check-in.', 32, qrY + qrSize + 20, {
             width: doc.page.width - 64,
             align: 'center'
         });
-        doc.fillColor('#9ca3af').fontSize(8).text(`Booking ID: ${booking._id}`, 32, qrY + qrSize + 40, {
+        doc.fillColor('#9ca3af').fontSize(8).text(`Booking ID: ${booking._id}`, 32, qrY + qrSize + 36, {
             width: doc.page.width - 64,
             align: 'center'
         });
@@ -121,15 +135,10 @@ exports.downloadCertificate = async (req, res) => {
 
         const ticketCode = `EVT-${booking.ticketNumber || String(booking._id).slice(-6).toUpperCase()}`;
         const certId = `CERT-${ticketCode}`;
-        const qrPayload = JSON.stringify({
-            certificateId: certId,
-            attendee: booking.userId?.name || 'Guest',
-            event: booking.eventId.title,
-            date: booking.eventId.date,
-            verified: true
-        });
+        const publicBase = (process.env.CLIENT_URL || 'https://eventora-frontend-production-a45fb21c.up.railway.app').split(',')[0].trim().replace(/\/+$/, '');
+        const verifyUrl = `${publicBase}/verify/${certId}`;
 
-        const qrBuffer = await QRCode.toBuffer(qrPayload, {
+        const qrBuffer = await QRCode.toBuffer(verifyUrl, {
             type: 'png',
             width: 180,
             margin: 1,
@@ -215,5 +224,64 @@ exports.downloadCertificate = async (req, res) => {
         if (!res.headersSent) {
             res.status(500).json({ message: 'Unable to generate certificate PDF' });
         }
+    }
+};
+
+exports.verifyCertificate = async (req, res) => {
+    try {
+        const raw = String(req.params.certId || '').trim();
+        if (!raw) {
+            return res.status(400).json({ valid: false, message: 'Certificate ID is required.' });
+        }
+
+        const cleaned = raw.replace(/^CERT-/i, '').trim();
+        let booking = null;
+
+        if (mongoose.Types.ObjectId.isValid(cleaned) && /^[0-9a-fA-F]{24}$/.test(cleaned)) {
+            booking = await Booking.findById(cleaned).populate('eventId', 'title category date location').populate('userId', 'name');
+        } else {
+            const evtMatch = cleaned.match(/^EVT-([0-9a-zA-Z]+)$/i);
+            const suffix = evtMatch ? evtMatch[1] : cleaned;
+            if (/^\d+$/.test(suffix)) {
+                booking = await Booking.findOne({ ticketNumber: Number(suffix) })
+                    .populate('eventId', 'title category date location')
+                    .populate('userId', 'name');
+            }
+            if (!booking && suffix.length >= 6) {
+                const candidates = await Booking.find({ status: { $in: ['confirmed', 'completed'] } })
+                    .populate('eventId', 'title category date location')
+                    .populate('userId', 'name');
+                booking = candidates.find((b) => String(b._id).toLowerCase().endsWith(suffix.toLowerCase())) || null;
+            }
+        }
+
+        if (!booking || !booking.eventId || !['confirmed', 'completed'].includes(booking.status)) {
+            return res.status(404).json({
+                valid: false,
+                message: 'Certificate could not be verified. It may be invalid or cancelled.'
+            });
+        }
+
+        const ticketCode = `EVT-${booking.ticketNumber || String(booking._id).slice(-6).toUpperCase()}`;
+        const certId = `CERT-${ticketCode}`;
+
+        res.json({
+            valid: true,
+            certificateId: certId,
+            ticketCode,
+            attendeeName: booking.userId?.name || 'Participant',
+            eventTitle: booking.eventId.title,
+            eventCategory: booking.eventId.category,
+            eventDate: booking.eventId.date,
+            eventLocation: booking.eventId.location,
+            quantity: booking.quantity || 1,
+            checkedIn: Boolean(booking.checkedIn),
+            checkedInAt: booking.checkedInAt || null,
+            teamName: booking.teamName || '',
+            selectedSeats: booking.selectedSeats || [],
+            issuedAt: booking.bookedAt || booking.createdAt
+        });
+    } catch (error) {
+        res.status(500).json({ valid: false, message: 'Unable to verify certificate.' });
     }
 };

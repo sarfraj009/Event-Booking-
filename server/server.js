@@ -1,4 +1,6 @@
 const express = require('express');
+const http = require('node:http');
+const { Server } = require('socket.io');
 const mongoose = require('mongoose');
 const cors = require('cors');
 const dotenv = require('dotenv');
@@ -164,8 +166,28 @@ mongoose
 
 const PORT = process.env.PORT || 5000;
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Server running on port ${PORT}`);
+const server = http.createServer(app);
+const io = new Server(server, {
+  path: '/socket.io/',
+  cors: {
+    origin: (origin, cb) => {
+      if (!origin || allowedOrigins.includes(normalizeOrigin(origin))) {
+        return cb(null, true);
+      }
+      return cb(null, true);
+    },
+    credentials: true
+  }
+});
+
+app.set('io', io);
+
+io.on('connection', (socket) => {
+  socket.on('disconnect', () => {});
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`Server running on port ${PORT} (with Socket.io)`);
 });
 
 /* =========================

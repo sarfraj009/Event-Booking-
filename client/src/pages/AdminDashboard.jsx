@@ -15,7 +15,7 @@ import {
     Cell,
     CartesianGrid,
 } from 'recharts';
-import { FaPlus, FaTimes, FaRupeeSign, FaTicketAlt, FaUsers, FaCalendarCheck, FaFileCsv, FaQrcode, FaCheckCircle } from 'react-icons/fa';
+import { FaPlus, FaTimes, FaRupeeSign, FaTicketAlt, FaUsers, FaCalendarCheck, FaFileCsv, FaQrcode, FaCheckCircle, FaFire, FaTrophy } from 'react-icons/fa';
 import ConfirmModal from '../components/ConfirmModal';
 import { DashboardSkeleton } from '../components/Skeletons';
 
@@ -27,6 +27,7 @@ const AdminDashboard = () => {
     const [events, setEvents] = useState([]);
     const [bookings, setBookings] = useState([]);
     const [organizers, setOrganizers] = useState([]);
+    const [insights, setInsights] = useState({ occupancy: [], peakDays: [], peakHours: [], topAttendees: [], cancellationRate: 0 });
     const [loading, setLoading] = useState(true);
 
     const [showEventForm, setShowEventForm] = useState(false);
@@ -101,14 +102,18 @@ const AdminDashboard = () => {
 
     const fetchData = async () => {
         try {
-            const [eventsRes, bookingsRes, organizersRes] = await Promise.all([
-                api.get('/events'),
+            const [eventsRes, bookingsRes, organizersRes, insightsRes] = await Promise.all([
+                api.get('/events?limit=100'),
                 api.get('/bookings'),
-                api.get('/users/organizers')
+                api.get('/users/organizers'),
+                api.get('/bookings/insights').catch(() => ({ data: null }))
             ]);
             setEvents(Array.isArray(eventsRes.data) ? eventsRes.data : eventsRes.data.events || []);
             setBookings(bookingsRes.data);
             setOrganizers(organizersRes.data);
+            if (insightsRes?.data) {
+                setInsights(insightsRes.data);
+            }
         } catch (error) {
             toast.error('Unable to load admin data');
         } finally {
@@ -401,6 +406,117 @@ const AdminDashboard = () => {
                 </div>
             </div>
 
+            {/* Demand Insights & Top Attendees */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+                {/* Peak Booking Days */}
+                <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 flex flex-col">
+                    <div className="flex items-start justify-between gap-2 mb-5">
+                        <div>
+                            <h2 className="text-lg font-extrabold text-gray-900 flex items-center gap-2">
+                                <FaFire className="text-amber-500 text-sm" /> Peak Booking Days
+                            </h2>
+                            <p className="text-xs text-gray-400 mt-0.5">Active bookings by weekday</p>
+                        </div>
+                        <span className="shrink-0 text-[11px] font-bold bg-red-50 text-red-600 px-2.5 py-1 rounded-full">
+                            {insights.cancellationRate ?? 0}% cancel
+                        </span>
+                    </div>
+                    {!insights.peakDays?.some((d) => d.bookings > 0) ? (
+                        <div className="h-52 flex items-center justify-center text-sm text-gray-400">No peak day data yet.</div>
+                    ) : (
+                        <div className="h-52">
+                            <ResponsiveContainer width="100%" height="100%">
+                                <BarChart data={insights.peakDays} margin={{ top: 6, right: 6, left: -18, bottom: 2 }}>
+                                    <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
+                                    <XAxis dataKey="day" tick={{ fill: '#64748b', fontSize: 11 }} axisLine={false} tickLine={false} />
+                                    <YAxis allowDecimals={false} tick={{ fill: '#64748b', fontSize: 11 }} axisLine={false} tickLine={false} />
+                                    <Tooltip
+                                        cursor={{ fill: '#faf6eb' }}
+                                        contentStyle={{ background: '#0b0f19', border: '1px solid rgba(212,175,55,0.35)', borderRadius: 12, color: '#f8fafc', fontSize: 12, padding: '8px 12px' }}
+                                        labelStyle={{ color: '#ffffff', fontWeight: 700, marginBottom: 2 }}
+                                        itemStyle={{ color: '#fbbf24', fontWeight: 700 }}
+                                        formatter={(value) => [`${value} booking${value === 1 ? '' : 's'}`, 'Volume']}
+                                    />
+                                    <Bar dataKey="bookings" fill="#d4af37" radius={[6, 6, 0, 0]} maxBarSize={32} />
+                                </BarChart>
+                            </ResponsiveContainer>
+                        </div>
+                    )}
+                </div>
+
+                {/* Event Occupancy % */}
+                <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 flex flex-col">
+                    <div className="mb-4">
+                        <h2 className="text-lg font-extrabold text-gray-900">Event Occupancy %</h2>
+                        <p className="text-xs text-gray-400 mt-0.5">Top filled events by booked seats</p>
+                    </div>
+                    {!insights.occupancy?.length ? (
+                        <div className="flex-1 flex items-center justify-center text-sm text-gray-400">No occupancy data yet.</div>
+                    ) : (
+                        <div className="space-y-3.5 max-h-56 overflow-y-auto pr-1">
+                            {insights.occupancy.map((item) => (
+                                <div key={item.eventId}>
+                                    <div className="flex items-center justify-between gap-2 text-xs mb-1">
+                                        <span className="font-bold text-gray-800 truncate">{item.title}</span>
+                                        <span className="shrink-0 font-extrabold text-[#0b0f19]">
+                                            {item.occupancyPct}% <span className="font-medium text-gray-400">({item.booked}/{item.totalSeats})</span>
+                                        </span>
+                                    </div>
+                                    <div className="w-full h-2.5 bg-gray-100 rounded-full overflow-hidden">
+                                        <div
+                                            className="h-full rounded-full bg-gradient-to-r from-[#0b0f19] to-[#d4af37] transition-all duration-500"
+                                            style={{ width: `${Math.max(item.occupancyPct, item.booked > 0 ? 4 : 0)}%` }}
+                                        />
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
+
+                {/* Top Repeat Attendees */}
+                <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 flex flex-col">
+                    <div className="mb-4">
+                        <h2 className="text-lg font-extrabold text-gray-900 flex items-center gap-2">
+                            <FaTrophy className="text-amber-500 text-sm" /> Top Attendees
+                        </h2>
+                        <p className="text-xs text-gray-400 mt-0.5">Repeat buyers & highest spend</p>
+                    </div>
+                    {!insights.topAttendees?.length ? (
+                        <div className="flex-1 flex items-center justify-center text-sm text-gray-400">No attendee history yet.</div>
+                    ) : (
+                        <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
+                            {insights.topAttendees.map((att, idx) => {
+                                const badgeClass = idx === 0
+                                    ? 'bg-gradient-to-br from-amber-300 to-amber-500 text-[#0b0f19]'
+                                    : idx === 1
+                                        ? 'bg-slate-200 text-slate-800'
+                                        : idx === 2
+                                            ? 'bg-orange-200 text-orange-900'
+                                            : 'bg-gray-100 text-gray-600';
+                                return (
+                                    <div key={att.userId} className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-gray-50/80 border border-gray-100">
+                                        <div className="flex items-center gap-2.5 min-w-0">
+                                            <span className={`w-7 h-7 rounded-full shrink-0 flex items-center justify-center text-xs font-black ${badgeClass}`}>
+                                                {idx + 1}
+                                            </span>
+                                            <div className="min-w-0">
+                                                <p className="text-xs font-bold text-gray-900 truncate">{att.name}</p>
+                                                <p className="text-[11px] text-gray-400 truncate">{att.email}</p>
+                                            </div>
+                                        </div>
+                                        <div className="text-right shrink-0">
+                                            <p className="text-xs font-black text-[#0b0f19]">{att.totalPasses} pass{att.totalPasses === 1 ? '' : 'es'}</p>
+                                            <p className="text-[11px] font-semibold text-emerald-600">₹{Number(att.totalSpent || 0).toLocaleString()}</p>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    )}
+                </div>
+            </div>
+
             {/* Create Event Form */}
             {showEventForm && (
                 <div className="bg-white p-6 sm:p-8 rounded-2xl shadow-sm border border-gray-100 mb-8">
@@ -575,7 +691,13 @@ const AdminDashboard = () => {
 
                                         <div className="bg-gray-50 rounded-xl p-3 mb-3 border border-gray-100 text-xs space-y-1.5 text-gray-600">
                                             <p><strong className="text-gray-800 uppercase mr-1">User:</strong> {booking.userId?.name} <span className="text-gray-400">({booking.userId?.email})</span></p>
-                                            <p><strong className="text-gray-800 uppercase mr-1">Amount:</strong> {booking.amount === 0 ? 'Free' : `₹${booking.amount}`} · {booking.quantity || 1} pass{(booking.quantity || 1) > 1 ? 'es' : ''}</p>
+                                            <p><strong className="text-gray-800 uppercase mr-1">Amount:</strong> {booking.amount === 0 ? 'Free' : `₹${booking.amount}`} · {booking.quantity || 1} pass{(booking.quantity || 1) > 1 ? 'es' : ''}{booking.discountPercent > 0 ? ` (${booking.discountPercent}% bundle off)` : ''}</p>
+                                            {booking.selectedSeats?.length > 0 && (
+                                                <p><strong className="text-gray-800 uppercase mr-1">Seats:</strong> {booking.selectedSeats.join(', ')}</p>
+                                            )}
+                                            {booking.teamName && (
+                                                <p><strong className="text-gray-800 uppercase mr-1">Team:</strong> {booking.teamName}</p>
+                                            )}
                                             <p><strong className="text-gray-800 uppercase mr-1">Date:</strong> {new Date(booking.bookedAt).toLocaleString()}</p>
                                             {booking.eventId && (
                                                 <p className="pt-1.5 border-t border-gray-200">

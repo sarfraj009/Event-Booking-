@@ -4,6 +4,8 @@ import toast from 'react-hot-toast';
 import api from '../utils/axios';
 import { AuthContext } from '../context/AuthContext';
 import { EventsGridSkeleton } from '../components/Skeletons';
+import { getHypeBadges } from '../components/CountdownAndBadges';
+import { getSocket } from '../utils/socket';
 import { FaCalendarAlt, FaMapMarkerAlt, FaSearch, FaBolt, FaQrcode, FaShieldAlt, FaHeart, FaArrowRight } from 'react-icons/fa';
 
 const heroImage = 'https://images.unsplash.com/photo-1459749411175-04bf5292ceea?auto=format&fit=crop&w=1400&q=85';
@@ -41,6 +43,24 @@ const Home = () => {
         };
         fetchWishlist();
     }, [user]);
+
+    useEffect(() => {
+        const socket = getSocket();
+        if (!socket) return;
+        const onSeatsUpdated = (payload) => {
+            setEvents((prev) =>
+                prev.map((ev) =>
+                    ev._id === payload.eventId
+                        ? { ...ev, availableSeats: payload.availableSeats }
+                        : ev
+                )
+            );
+        };
+        socket.on('seatsUpdated', onSeatsUpdated);
+        return () => {
+            socket.off('seatsUpdated', onSeatsUpdated);
+        };
+    }, []);
 
     const fetchEvents = async () => {
         try {
@@ -267,10 +287,17 @@ const Home = () => {
                                     <div className="absolute top-3.5 right-3.5 bg-[#0b0f19]/90 text-white backdrop-blur-md px-3.5 py-1.5 rounded-full text-xs font-extrabold shadow-lg border border-white/15">
                                         {event.ticketPrice === 0 ? <span className="text-emerald-400">FREE</span> : <span className="text-amber-300">₹{event.ticketPrice}</span>}
                                     </div>
-                                    <div className="absolute bottom-3 left-3.5">
+                                    <div className="absolute bottom-3 left-3.5 right-3.5 flex items-center justify-between gap-2">
                                         <span className="bg-white/90 backdrop-blur-sm text-gray-900 text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full">
                                             {event.category}
                                         </span>
+                                        <div className="flex items-center gap-1">
+                                            {getHypeBadges(event).slice(0, 1).map((badge) => (
+                                                <span key={badge.label} className={`text-[10px] font-extrabold uppercase tracking-wide px-2.5 py-1 rounded-full shadow-md ${badge.className}`}>
+                                                    {badge.label}
+                                                </span>
+                                            ))}
+                                        </div>
                                     </div>
                                 </div>
 

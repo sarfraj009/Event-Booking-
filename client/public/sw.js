@@ -1,4 +1,4 @@
-const STATIC_CACHE = 'eventora-static-v2';
+const STATIC_CACHE = 'eventora-static-v3';
 const DATA_CACHE = 'eventora-data-v1';
 const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 

@@ -10,22 +10,59 @@ const Navbar = () => {
     const navigate = useNavigate();
     const location = useLocation();
     const [menuOpen, setMenuOpen] = useState(false);
-    const [installPrompt, setInstallPrompt] = useState(null);
+    const [installPrompt, setInstallPrompt] = useState(() => (typeof window !== 'undefined' ? window.__eventoraInstallPrompt || null : null));
+    const [isStandalone, setIsStandalone] = useState(false);
+    const [showInstallHelp, setShowInstallHelp] = useState(false);
 
     useEffect(() => {
+        const standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+        setIsStandalone(standalone);
+
+        if (window.__eventoraInstallPrompt) {
+            setInstallPrompt(window.__eventoraInstallPrompt);
+        }
+
         const handler = (e) => {
             e.preventDefault();
+            window.__eventoraInstallPrompt = e;
             setInstallPrompt(e);
         };
+        const readyHandler = () => {
+            if (window.__eventoraInstallPrompt) {
+                setInstallPrompt(window.__eventoraInstallPrompt);
+            }
+        };
+        const installedHandler = () => {
+            setIsStandalone(true);
+            setInstallPrompt(null);
+            window.__eventoraInstallPrompt = null;
+            setShowInstallHelp(false);
+        };
+
         window.addEventListener('beforeinstallprompt', handler);
-        return () => window.removeEventListener('beforeinstallprompt', handler);
+        window.addEventListener('eventora-install-ready', readyHandler);
+        window.addEventListener('appinstalled', installedHandler);
+        return () => {
+            window.removeEventListener('beforeinstallprompt', handler);
+            window.removeEventListener('eventora-install-ready', readyHandler);
+            window.removeEventListener('appinstalled', installedHandler);
+        };
     }, []);
 
     const handleInstall = async () => {
-        if (!installPrompt) return;
-        installPrompt.prompt();
-        await installPrompt.userChoice;
-        setInstallPrompt(null);
+        setMenuOpen(false);
+        const promptEvent = installPrompt || window.__eventoraInstallPrompt;
+        if (promptEvent) {
+            promptEvent.prompt();
+            const choice = await promptEvent.userChoice;
+            if (choice?.outcome === 'accepted') {
+                setIsStandalone(true);
+            }
+            setInstallPrompt(null);
+            window.__eventoraInstallPrompt = null;
+        } else {
+            setShowInstallHelp(true);
+        }
     };
 
     const handleLogout = () => {
@@ -88,7 +125,7 @@ const Navbar = () => {
                             )}
                         </Link>
 
-                        {installPrompt && (
+                        {!isStandalone && (
                             <button
                                 type="button"
                                 onClick={handleInstall}
@@ -129,6 +166,17 @@ const Navbar = () => {
 
                     {/* Mobile actions */}
                     <div className="md:hidden flex items-center gap-2">
+                        {!isStandalone && (
+                            <button
+                                type="button"
+                                onClick={handleInstall}
+                                className="inline-flex items-center gap-1.5 h-10 px-3 rounded-xl bg-gold-500/20 text-gold-300 border border-gold-500/35 text-xs font-bold"
+                                aria-label="Install app"
+                            >
+                                <FaMobileAlt className="text-sm" />
+                                <span>Install</span>
+                            </button>
+                        )}
                         <Link to="/cart" className="relative w-10 h-10 rounded-xl bg-white/10 text-gold-300 flex items-center justify-center" aria-label="Cart">
                             <FaShoppingBag />
                             {summary.count > 0 && (
@@ -155,7 +203,7 @@ const Navbar = () => {
                         <Link to="/cart" onClick={() => setMenuOpen(false)} className={navLinkClass('/cart')}>
                             Cart {summary.count > 0 ? `(${summary.count})` : ''}
                         </Link>
-                        {installPrompt && (
+                        {!isStandalone && (
                             <button
                                 type="button"
                                 onClick={handleInstall}
@@ -191,6 +239,53 @@ const Navbar = () => {
                     </div>
                 )}
             </div>
+
+            {showInstallHelp && (
+                <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setShowInstallHelp(false)}>
+                    <div className="bg-obsidian text-white border border-gold-500/30 rounded-3xl max-w-sm w-full p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-start justify-between gap-3 mb-4">
+                            <div>
+                                <p className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-gold-400">Install App</p>
+                                <h3 className="text-xl font-extrabold mt-0.5">Add Eventora to Phone</h3>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setShowInstallHelp(false)}
+                                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-gray-300"
+                                aria-label="Close"
+                            >
+                                <FaTimes />
+                            </button>
+                        </div>
+
+                        <div className="space-y-3 text-sm text-gray-200">
+                            <div className="bg-white/5 border border-white/10 rounded-2xl p-3.5">
+                                <p className="font-bold text-gold-300 mb-1">Android (Chrome)</p>
+                                <ol className="list-decimal list-inside space-y-1 text-xs text-gray-300">
+                                    <li>Make sure this page is open in <strong>Chrome</strong> (not WhatsApp/Instagram).</li>
+                                    <li>Tap the <strong>⋮</strong> menu (top-right corner).</li>
+                                    <li>Tap <strong>Add to Home screen</strong> → <strong>Install</strong>.</li>
+                                </ol>
+                            </div>
+                            <div className="bg-white/5 border border-white/10 rounded-2xl p-3.5">
+                                <p className="font-bold text-gold-300 mb-1">iPhone (Safari)</p>
+                                <ol className="list-decimal list-inside space-y-1 text-xs text-gray-300">
+                                    <li>Open this link in <strong>Safari</strong>.</li>
+                                    <li>Tap <strong>Share (↑)</strong> → <strong>Add to Home Screen</strong> → <strong>Add</strong>.</li>
+                                </ol>
+                            </div>
+                        </div>
+
+                        <button
+                            type="button"
+                            onClick={() => setShowInstallHelp(false)}
+                            className="w-full mt-5 bg-gradient-to-r from-gold-300 via-gold-400 to-gold-500 text-obsidian font-extrabold py-2.5 rounded-xl text-sm hover:brightness-105 transition"
+                        >
+                            Got It
+                        </button>
+                    </div>
+                </div>
+            )}
         </nav>
     );
 };

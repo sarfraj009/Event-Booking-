@@ -16,9 +16,20 @@ ReactDOM.createRoot(document.getElementById('root')).render(
 );
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
-    window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/sw.js').catch((err) => {
+    const registerSW = () => {
+        navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch((err) => {
             console.warn('Service worker registration skipped:', err.message);
         });
-    });
+    };
+    if (document.readyState === 'complete') {
+        registerSW();
+    } else {
+        window.addEventListener('load', registerSW, { once: true });
+    }
 }
+
+window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    window.__eventoraInstallPrompt = e;
+    window.dispatchEvent(new Event('eventora-install-ready'));
+});

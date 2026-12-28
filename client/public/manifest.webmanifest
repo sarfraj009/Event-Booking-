@@ -1,8 +1,10 @@
 {
+  "id": "/",
   "name": "Eventora — Curated Live Experiences",
   "short_name": "Eventora",
   "description": "Discover, book, and verify live events with interactive seat maps and offline QR tickets.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#0b0f19",
   "theme_color": "#0b0f19",
